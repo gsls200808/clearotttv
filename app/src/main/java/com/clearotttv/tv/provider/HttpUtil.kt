@@ -28,7 +28,7 @@ object HttpUtil {
             headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
     }
 
-    private val tlsFactory: SSLSocketFactory by lazy {
+    internal val tlsFactory: SSLSocketFactory by lazy {
         val base = SSLContext.getInstance("TLS").apply { init(null, null, null) }.socketFactory
         object : SSLSocketFactory() {
             private fun enableTls(s: SSLSocket): Socket {

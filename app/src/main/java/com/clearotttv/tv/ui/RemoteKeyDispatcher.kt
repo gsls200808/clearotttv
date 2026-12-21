@@ -82,13 +82,11 @@ internal class RemoteKeyDispatcher(
                 true
             }
             KeyEvent.KEYCODE_DPAD_LEFT -> {
-                if (visible && overlay.tabHasFocus()) overlay.stepTab(-1)
-                else onSourceSwitch(-1)
+                if (!visible || !overlay.isShowingGroups()) onSourceSwitch(-1)
                 true
             }
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                if (visible && overlay.tabHasFocus()) overlay.stepTab(1)
-                else onSourceSwitch(1)
+                if (!visible || !overlay.isShowingGroups()) onSourceSwitch(1)
                 true
             }
             KeyEvent.KEYCODE_DPAD_CENTER,
@@ -102,47 +100,48 @@ internal class RemoteKeyDispatcher(
                 true
             }
             KeyEvent.KEYCODE_DPAD_UP -> {
-                if (!visible || (!overlay.tabHasFocus() && !overlay.listHasFocus())) {
+                if (!visible) {
                     consumedDowns.add(code)
                     pager.onStep = { delta -> overlay.stepChannel(delta) }
                     pager.start(-1, stepImmediately = true)
                     true
-                } else if (overlay.tabHasFocus()) {
-                    superDispatch(event)
-                } else if (overlay.isAtFirstChannel()) {
-                    pager.cancel()
-                    pager.onStep = { delta -> overlay.stepSelection(delta) }
-                    overlay.stepSelection(-1)
-                    true
                 } else {
                     pager.onStep = { delta -> overlay.stepSelection(delta) }
-                    pager.start(-1, stepImmediately = false)
-                    superDispatch(event)
+                    if (overlay.isAtFirstChannel()) {
+                        pager.cancel()
+                        overlay.stepSelection(-1)
+                        true
+                    } else {
+                        pager.start(-1, stepImmediately = false)
+                        superDispatch(event)
+                    }
                 }
             }
             KeyEvent.KEYCODE_DPAD_DOWN -> {
-                if (!visible || (!overlay.tabHasFocus() && !overlay.listHasFocus())) {
+                if (!visible) {
                     consumedDowns.add(code)
                     pager.onStep = { delta -> overlay.stepChannel(delta) }
                     pager.start(1, stepImmediately = true)
                     true
-                } else if (overlay.tabHasFocus()) {
-                    overlay.focusList()
-                    true
-                } else if (overlay.isAtLastChannel()) {
-                    pager.cancel()
-                    pager.onStep = { delta -> overlay.stepSelection(delta) }
-                    overlay.stepSelection(1)
-                    true
                 } else {
                     pager.onStep = { delta -> overlay.stepSelection(delta) }
-                    pager.start(1, stepImmediately = false)
-                    superDispatch(event)
+                    if (overlay.isAtLastChannel()) {
+                        pager.cancel()
+                        overlay.stepSelection(1)
+                        true
+                    } else {
+                        pager.start(1, stepImmediately = false)
+                        superDispatch(event)
+                    }
                 }
             }
             KeyEvent.KEYCODE_BACK -> {
                 consumedDowns.add(code)
-                if (visible) onHideMenu() else onExit()
+                when {
+                    !visible -> onExit()
+                    overlay.isShowingGroups() -> onHideMenu()
+                    else -> overlay.collapseToGroups()
+                }
                 true
             }
             else -> superDispatch(event)

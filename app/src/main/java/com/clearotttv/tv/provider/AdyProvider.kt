@@ -134,6 +134,7 @@ class AdyProvider : TvProvider {
 
     private interface Keepalive {
         fun stop()
+        fun isReady(): Boolean
     }
 
     private val sessions = ConcurrentHashMap<String, AdySession>()
@@ -230,11 +231,14 @@ class AdyProvider : TvProvider {
             val mqtt = MqttKeepalive(clientId, channelId, subKey, 0)
             handles.add(mqtt)
             mqtt.start()
+            val deadline = System.currentTimeMillis() + 4000
+            while (System.currentTimeMillis() < deadline && !(watch.isReady() && mqtt.isReady())) {
+                Thread.sleep(100)
+            }
             val playlistUrl = fetchPlayUrl(channelId, uin, clientId)
             val session = AdySession(channelId, uin, playlistUrl, handles)
             sessions[channelId] = session
             touchSession(channelId, session)
-            Thread.sleep(500)
             return session
         } catch (e: Exception) {
             for (h in handles) {
@@ -381,6 +385,8 @@ class AdyProvider : TvProvider {
             Thread({ connect() }, "ady-watchtime").apply { isDaemon = true }.start()
         }
 
+        override fun isReady(): Boolean = ws != null && hasSentFirst
+
         private fun buildMessage(first: Boolean): String {
             val obj = JSONObject()
             obj.put("msg", if (first) "first" else "")
@@ -484,6 +490,8 @@ class AdyProvider : TvProvider {
         fun start() {
             Thread({ connect() }, "ady-mqtt").apply { isDaemon = true }.start()
         }
+
+        override fun isReady(): Boolean = ws != null
 
         private fun connect() {
             if (stopped.get()) return

@@ -3,9 +3,9 @@ package com.clearotttv.tv.provider
 import java.io.BufferedInputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress
+import java.net.Socket
 import java.security.SecureRandom
 import javax.net.ssl.SSLSocket
-import javax.net.ssl.SSLSocketFactory
 
 /**
  * 极简 WebSocket 客户端（TLS），仅实现 ady 保活所需能力，兼容 lite 版最低 API。
@@ -31,12 +31,22 @@ class RawWebSocket(
     private val random = SecureRandom()
 
     fun connect() {
-        val factory = SSLSocketFactory.getDefault() as SSLSocketFactory
-        val s = factory.createSocket() as SSLSocket
-        s.connect(InetSocketAddress(host, port), 10000)
-        s.soTimeout = 0
-        s.startHandshake()
-        socket = s
+        val plain = Socket()
+        val s: SSLSocket
+        try {
+            plain.connect(InetSocketAddress(host, port), 10000)
+            plain.soTimeout = 10000
+            // 带 host 的分层 createSocket 会写入 SNI；复用 HttpUtil 的 TLS 1.2+ 工厂
+            s = HttpUtil.tlsFactory.createSocket(plain, host, port, true) as SSLSocket
+            val strong = s.supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }
+            if (strong.isNotEmpty()) s.enabledProtocols = strong.toTypedArray()
+            s.startHandshake()
+            s.soTimeout = 0
+            socket = s
+        } catch (e: Exception) {
+            try { plain.close() } catch (ignore: Exception) {}
+            throw e
+        }
         val out = s.outputStream
         output = out
         val key = HttpUtil.b64Encode(ByteArray(16).also { random.nextBytes(it) })
