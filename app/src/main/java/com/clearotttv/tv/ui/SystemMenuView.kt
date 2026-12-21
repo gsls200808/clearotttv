@@ -206,9 +206,13 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
             isFocusable = true
             visibility = if (check.needsInstall) VISIBLE else GONE
             setOnClickListener {
-                isEnabled = false
-                text = "正在启动安装..."
-                X5Runtime.install(context)
+                if (restartReady) {
+                    restartApp()
+                } else {
+                    isEnabled = false
+                    text = "正在启动安装..."
+                    X5Runtime.install(context)
+                }
             }
         }
         val closeButton = Button(context).apply {
@@ -246,14 +250,20 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
                         restartReady = true
                         installButton.isEnabled = true
                         installButton.text = "重启应用生效"
-                        installButton.setOnClickListener { restartApp() }
+                    } else if (status.needsRestart) {
+                        restartReady = true
+                        installButton.isEnabled = true
+                        installButton.text = "重启应用"
                     } else if (status.downloading) {
+                        restartReady = false
                         installButton.isEnabled = false
                         installButton.text = "安装中 ${status.progress}%"
                     } else if (status.message.contains("失败")) {
+                        restartReady = false
                         installButton.isEnabled = true
                         installButton.text = "重试安装"
                     } else {
+                        restartReady = false
                         installButton.isEnabled = true
                         installButton.text = "安装 X5 内核"
                     }
