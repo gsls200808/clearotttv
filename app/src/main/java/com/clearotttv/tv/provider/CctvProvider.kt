@@ -50,6 +50,7 @@ class CctvProvider : TvProvider {
             "myqcloud.com",
             "bdydns.com",
             "volcfcdn.com",
+            "wscdns.com",
             "cntv.cn",
             "cctv.com",
             "cctv.cn",
