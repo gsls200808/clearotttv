@@ -9,10 +9,23 @@ android {
 
     defaultConfig {
         applicationId "com.clearotttv.tv"
-        minSdk 21
         targetSdk 34
         versionCode 1
         versionName "0.1.0"
+    }
+
+    // standard: 安卓 5.0(API 21)+，Media3/ExoPlayer 播放
+    // lite: 安卓 4.3(API 18)+，系统 VideoView 播放，无 AndroidX 依赖
+    flavorDimensions 'edition'
+    productFlavors {
+        standard {
+            dimension 'edition'
+            minSdk 21
+        }
+        lite {
+            dimension 'edition'
+            minSdk 18
+        }
     }
 
     buildTypes {
@@ -23,7 +36,7 @@ android {
         }
     }
 
-    // 按 ABI 打 3 个包：arm、arm64、x86（雷电模拟器）
+    // 每个 flavor 按 ABI 各打 3 个包：arm、arm64、x86（雷电模拟器）
     splits {
         abi {
             enable true
@@ -44,11 +57,11 @@ android {
 }
 
 dependencies {
-    implementation 'androidx.core:core-ktx:1.12.0'
-    implementation 'androidx.appcompat:appcompat:1.6.1'
     implementation 'org.nanohttpd:nanohttpd:2.3.1'
-    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
-    implementation 'androidx.media3:media3-exoplayer:1.2.1'
-    implementation 'androidx.media3:media3-exoplayer-hls:1.2.1'
-    implementation 'androidx.media3:media3-ui:1.2.1'
+
+    standardImplementation 'androidx.core:core-ktx:1.12.0'
+    standardImplementation 'androidx.appcompat:appcompat:1.6.1'
+    standardImplementation 'androidx.media3:media3-exoplayer:1.2.1'
+    standardImplementation 'androidx.media3:media3-exoplayer-hls:1.2.1'
+    standardImplementation 'androidx.media3:media3-ui:1.2.1'
 }

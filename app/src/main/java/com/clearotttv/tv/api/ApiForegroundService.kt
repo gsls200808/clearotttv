@@ -70,7 +70,7 @@ class ApiForegroundService : Service() {
         return builder
             .setContentTitle(getString(R.string.app_name))
             .setContentText("清流服务运行中 :$PORT")
-            .setSmallIcon(R.drawable.ic_launcher)
+            .setSmallIcon(R.mipmap.ic_launcher)
             .build()
     }
 }

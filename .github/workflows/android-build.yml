@@ -27,13 +27,22 @@ jobs:
         with:
           gradle-version: '8.4'
 
-      - name: Assemble release APKs (arm / arm64 / x86)
+      - name: Assemble release APKs (standard / lite x arm / arm64 / x86)
         run: gradle --no-daemon assembleRelease
 
       - name: Collect APKs
         run: |
           mkdir -p out
-          cp app/build/outputs/apk/release/*.apk out/
+          while IFS= read -r f; do
+            base=$(basename "$f")
+            abi=$(echo "$base" | grep -oE 'arm64-v8a|armeabi-v7a|x86')
+            if [[ "$base" == *lite* ]]; then
+              new="clearotttv-lite-${abi}.apk"
+            else
+              new="clearotttv-${abi}.apk"
+            fi
+            cp "$f" "out/$new"
+          done < <(find app/build/outputs/apk -name '*.apk')
           ls -lh out
 
       - name: Upload APKs

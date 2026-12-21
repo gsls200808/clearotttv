@@ -1,12 +1,14 @@
 package com.clearotttv.tv.provider
 
-import okhttp3.Dns
-import okhttp3.HttpUrl.Companion.toHttpUrl
-import okhttp3.OkHttpClient
-import okhttp3.Request
+import java.net.HttpURLConnection
+import java.net.Socket
+import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.TimeUnit
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
 
 data class HndjChannel(val vodId: String, val channelId: String, val name: String)
 
@@ -59,24 +61,37 @@ class HndjProvider {
     private val sigCache = ConcurrentHashMap<String, CacheEntry<String>>()
     private val segmentCache = ConcurrentHashMap<String, CacheEntry<ByteArray>>()
 
+    // mediaGet 不返回 header，这里记录 206 的 content-range（简化移植）
     @Volatile
-    private var preferredIp: String? = null
+    private var lastContentRange: String? = null
 
-    private val client: OkHttpClient = OkHttpClient.Builder()
-        .dns(object : Dns {
-            override fun lookup(hostname: String): List<java.net.InetAddress> {
-                val all = Dns.SYSTEM.lookup(hostname)
-                if (hostname != MEDIA_HOST) return all
-                val pref = preferredIp ?: return all
-                val prefAddr = all.firstOrNull { it.hostAddress == pref } ?: return all
-                // 优选节点排在最前，其余作为故障切换候选
-                return listOf(prefAddr) + all.filter { it != prefAddr }
+    /** 旧 Android（4.x）默认可能不启用 TLS 1.2，这里强制开启 */
+    private val tlsSocketFactory: SSLSocketFactory by lazy {
+        val base = SSLContext.getInstance("TLS").apply { init(null, null, null) }.socketFactory
+        object : SSLSocketFactory() {
+            private fun enableTls(s: SSLSocket): Socket {
+                val supported = s.supportedProtocols.toSet()
+                val desired = listOf("TLSv1.3", "TLSv1.2", "TLSv1.1", "TLSv1")
+                    .filter { it in supported }
+                if (desired.isNotEmpty()) s.enabledProtocols = desired.toTypedArray()
+                return s
             }
-        })
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
+
+            override fun createSocket(): Socket = enableTls(base.createSocket() as SSLSocket)
+            override fun createSocket(s: Socket, host: String, port: Int, autoClose: Boolean): Socket =
+                enableTls(base.createSocket(s, host, port, autoClose) as SSLSocket)
+            override fun createSocket(host: String, port: Int): Socket =
+                enableTls(base.createSocket(host, port) as SSLSocket)
+            override fun createSocket(host: String, port: Int, localHost: java.net.InetAddress, localPort: Int): Socket =
+                enableTls(base.createSocket(host, port, localHost, localPort) as SSLSocket)
+            override fun createSocket(host: java.net.InetAddress, port: Int): Socket =
+                enableTls(base.createSocket(host, port) as SSLSocket)
+            override fun createSocket(address: java.net.InetAddress, port: Int, localAddress: java.net.InetAddress, localPort: Int): Socket =
+                enableTls(base.createSocket(address, port, localAddress, localPort) as SSLSocket)
+            override fun getDefaultCipherSuites(): Array<String> = base.defaultCipherSuites
+            override fun getSupportedCipherSuites(): Array<String> = base.supportedCipherSuites
+        }
+    }
 
     private fun resolveChannel(channelId: String?, vodId: String?): String {
         if (!channelId.isNullOrEmpty()) return channelId
@@ -90,14 +105,14 @@ class HndjProvider {
     /** 仅允许 hndyjyfw.gov.cn 及其子域，防止被当作开放代理 */
     private fun validateMediaUrl(url: String): String {
         val u = try {
-            url.toHttpUrl()
+            URL(url)
         } catch (e: Exception) {
             throw HndjForbiddenException("invalid url")
         }
-        if (u.scheme != "https" && u.scheme != "http") {
+        if (u.protocol != "https" && u.protocol != "http") {
             throw HndjForbiddenException("invalid url")
         }
-        val host = u.host.lowercase()
+        val host = u.host?.lowercase() ?: throw HndjForbiddenException("invalid url")
         if (host != "hndyjyfw.gov.cn" && !host.endsWith(".hndyjyfw.gov.cn")) {
             throw HndjForbiddenException("host not allowed")
         }
@@ -105,23 +120,34 @@ class HndjProvider {
     }
 
     private fun mediaGet(url: String, range: String? = null, timeoutMs: Int = 12000): Pair<Int, ByteArray> {
-        val builder = Request.Builder()
-            .url(url)
-            .header("Origin", "https://www.hndyjyfw.gov.cn")
-            .header("Referer", "https://www.hndyjyfw.gov.cn/")
-            .header("User-Agent", UA)
-            .header("Accept", "*/*")
-        if (range != null) builder.header("Range", range)
-        client.newCall(builder.build()).execute().use { res ->
-            lastContentRange = res.header("Content-Range")
-            val body = res.body?.bytes() ?: ByteArray(0)
-            return Pair(res.code, body)
+        var conn: HttpURLConnection? = null
+        try {
+            conn = URL(url).openConnection() as HttpURLConnection
+            if (conn is HttpsURLConnection) {
+                conn.sslSocketFactory = tlsSocketFactory
+            }
+            conn.connectTimeout = timeoutMs
+            conn.readTimeout = timeoutMs
+            conn.instanceFollowRedirects = true
+            conn.requestMethod = "GET"
+            conn.setRequestProperty("Origin", "https://www.hndyjyfw.gov.cn")
+            conn.setRequestProperty("Referer", "https://www.hndyjyfw.gov.cn/")
+            conn.setRequestProperty("User-Agent", UA)
+            conn.setRequestProperty("Accept", "*/*")
+            if (range != null) conn.setRequestProperty("Range", range)
+            val status = conn.responseCode
+            lastContentRange = conn.getHeaderField("Content-Range")
+            val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.use { it.readBytes() } ?: ByteArray(0)
+            return Pair(status, body)
+        } finally {
+            conn?.disconnect()
         }
     }
 
     private fun parsePlaylist(text: String, playlistUrl: String): List<UpstreamEntry> {
         val entries = ArrayList<UpstreamEntry>()
-        val base = playlistUrl.toHttpUrl()
+        val base = URL(playlistUrl)
         var duration: Double? = null
         for (raw in text.split(Regex("\r?\n"))) {
             val line = raw.trim()
@@ -134,8 +160,8 @@ class HndjProvider {
             if (line.startsWith("#")) continue
             if (duration == null) continue
             try {
-                val abs = base.resolve(line) ?: continue
-                val safe = validateMediaUrl(abs.toString())
+                val abs = URL(base, line).toString()
+                val safe = validateMediaUrl(abs)
                 entries.add(UpstreamEntry(duration, safe))
             } catch (e: Exception) {
                 // 忽略非法分片地址
@@ -165,10 +191,6 @@ class HndjProvider {
         if (sigCache.size > 200) pruneCache(sigCache)
         return sig
     }
-
-    // mediaGet 不返回 header，这里用线程局部记录 206 的 content-range（简化移植）
-    @Volatile
-    private var lastContentRange: String? = null
 
     private fun getSegmentBuffer(url: String): ByteArray {
         segmentCache[url]?.let {
