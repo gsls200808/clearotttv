@@ -283,7 +283,7 @@ object ChannelCatalog {
         if (KID_KEYWORDS.any { name.contains(it) }) return GROUP_KID
         if (DRAMA_KEYWORDS.any { name.contains(it) }) return GROUP_DRAMA
         if (MOVIE_KEYWORDS.any { name.contains(it) }) return GROUP_MOVIE
-        val raw = ch.rawName
+        val raw = ch.name
         if (ch.module == "ady" && (raw.contains("慢直播") || raw.contains("红绿灯") || raw.contains("FM") ||
                 raw.contains("之声") || raw.contains("广播间") || raw.contains("可视化广播") ||
                 raw.contains("电台直播"))) return GROUP_OTHER
