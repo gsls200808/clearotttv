@@ -106,8 +106,9 @@
     var moduleObj = { exports: {} };
     captured[1][265].call(moduleObj.exports, moduleObj, moduleObj.exports, function () { return sandbox; });
     var wasmMod = moduleObj.exports;
-    wasmMod.initSync(wasmBytes);
-    return wasmMod;
+    return wasmMod.default(wasmBytes).then(function () {
+      return wasmMod;
+    });
   }
 
   function getSigner() {
@@ -116,9 +117,7 @@
         window.__loadText('gdtv/gdtv-vendor.js'),
         window.__loadBuffer('gdtv/gdtv-wasm.bin')
       ]).then(function (arr) {
-        return WebAssembly.compile(arr[1]).then(function (mod) {
-          return createSigner(arr[0], mod);
-        });
+        return createSigner(arr[0], arr[1]);
       });
       signerPromise.catch(function () { signerPromise = null; });
     }
