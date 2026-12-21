@@ -83,11 +83,17 @@ internal class RemoteKeyDispatcher(
                 true
             }
             KeyEvent.KEYCODE_DPAD_LEFT -> {
-                if (!visible || !overlay.groupHasFocus()) onSourceSwitch(-1)
+                if (!visible) {
+                    onSourceSwitch(-1)
+                } else if (!overlay.groupHasFocus()) {
+                    // 右侧频道列表展开时，左键回到左侧分组列表
+                    overlay.collapseToGroups()
+                }
                 true
             }
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                if (!visible || !overlay.groupHasFocus()) onSourceSwitch(1)
+                // 菜单展开期间禁用左右切换 source；仅无菜单时切源
+                if (!visible) onSourceSwitch(1)
                 true
             }
             KeyEvent.KEYCODE_DPAD_CENTER,
