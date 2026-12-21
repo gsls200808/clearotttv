@@ -116,7 +116,9 @@
         window.__loadText('gdtv/gdtv-vendor.js'),
         window.__loadBuffer('gdtv/gdtv-wasm.bin')
       ]).then(function (arr) {
-        return createSigner(arr[0], arr[1]);
+        return WebAssembly.compile(arr[1]).then(function (mod) {
+          return createSigner(arr[0], mod);
+        });
       });
       signerPromise.catch(function () { signerPromise = null; });
     }

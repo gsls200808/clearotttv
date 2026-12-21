@@ -15,6 +15,7 @@ class YspProvider : TvProvider {
     companion object {
         private data class Ch(val pid: String, val cnlid: String, val name: String)
 
+        // 已剔除 live_info 返回版权限制（暂停提供直播信号）的 CCTV10（600001805）
         private val SOURCE = listOf(
             Ch("600001859", "2024078201", "CCTV1"),
             Ch("600001800", "2024075401", "CCTV2"),
@@ -26,7 +27,6 @@ class YspProvider : TvProvider {
             Ch("600004092", "2024072001", "CCTV7"),
             Ch("600001803", "2029793001", "CCTV8"),
             Ch("600004078", "2024078601", "CCTV9"),
-            Ch("600001805", "2024078701", "CCTV10"),
             Ch("600001806", "2027248701", "CCTV11"),
             Ch("600001807", "2027248801", "CCTV12"),
             Ch("600001811", "2029797201", "CCTV13"),

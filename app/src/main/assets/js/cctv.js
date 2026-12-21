@@ -1,6 +1,15 @@
 // 央视 CDRM 分片解密，逻辑移植自 NestJS src/cctv/cctv-drm.service.ts
 (function () {
   var PLAYER_JSON = '{"h5player":{"ver":20190904,"md5":"c7ed5a71dbe4dee1a2ba171f660ee98d","BTime":"2019-09-04-20:25:10"}}';
+  var FAKE_LOC = {
+    href: 'https://tv.cctv.com/live/cctv13/',
+    origin: 'https://tv.cctv.com',
+    protocol: 'https:',
+    hostname: 'tv.cctv.com',
+    host: 'tv.cctv.com',
+    pathname: '/live/cctv13/',
+    search: ''
+  };
   var SLICE_MID_XOR_MASK = new Uint8Array([
     0xe7, 0xe1, 0x0d, 0x50, 0x28, 0x3e, 0x14, 0xff,
     0x53, 0x27, 0xc2, 0xfa, 0xbc, 0x77, 0x1d, 0x91
@@ -354,10 +363,25 @@
       var workerCode = arr[0];
       wasmBytes = arr[1];
       var controlsText = new TextDecoder().decode(arr[2]);
+      window.__CCTV_FAKE_LOC = FAKE_LOC;
+      // cctv worker 的 wasm 通过 embind 读取 global.location 的 host/protocol/href；
+      // WebView 以 file:///android_asset 打开时与实际央视频页面不一致，统一伪装成 tv.cctv.com
+      var workerPatched = workerCode.replace(
+        'E:function(A){return 0===A?Kc(Uc()):(A=Tc(A),Kc(Uc()[A]))},D:function(A,B){return Kc((A=Pc(A))[B=Pc(B)])}',
+        'E:function(A){if(0===A)return Kc(Uc());A=Tc(A);var __fl=(typeof window!=="undefined"&&window.__CCTV_FAKE_LOC)||null,__r=Uc();if(__fl&&A==="location")return Kc(__fl);return Kc(__r[A])},' +
+          'D:function(A,B){A=Pc(A);B=Pc(B);var __fl=(typeof window!=="undefined"&&window.__CCTV_FAKE_LOC)||null;if(__fl){' +
+          'if(B==="location"&&(A===window||A===document||A===Uc()))return Kc(__fl);' +
+          'if((A===location||A===__fl)&&Object.prototype.hasOwnProperty.call(__fl,B))return Kc(__fl[B]);' +
+          '}return Kc(A[B])}'
+      );
+      workerPatched = workerPatched.replace(
+        'jb=[function(a){a=E(a),a=eval(a);var b=Ba(a)+1,d=A(b);return H(a,F,d,b),d}]',
+        'jb=[function(a){a=E(a);var __fl=(typeof window!=="undefined"&&window.__CCTV_FAKE_LOC)||null,__m=__fl&&/^(?:window\\.|self\\.|document\\.)?location\\.(\\w+)$/.exec(a);a=(__m&&Object.prototype.hasOwnProperty.call(__fl,__m[1]))?__fl[__m[1]]:eval(a);var b=Ba(a)+1,d=A(b);return H(a,F,d,b),d}]'
+      );
       var moduleObj = { exports: {} };
       var requireShim = function () { return {}; };
       var factory = new Function('module', 'exports', 'require',
-        workerCode + '\n;return module.exports;')(moduleObj, moduleObj.exports, requireShim);
+        workerPatched + '\n;return module.exports;')(moduleObj, moduleObj.exports, requireShim);
       if (typeof factory !== 'function') throw new Error('cctv worker export missing');
       var m = factory();
       // 注意：Emscripten 返回的 Module 自身带 then 方法，不能直接 Promise.resolve(m)，
@@ -367,8 +391,21 @@
           try {
             installBrowserGlobals();
             var ctrlModule = { exports: {} };
-            new Function('module', 'exports', 'require', controlsText + '\n//# sourceURL=cctv-controls-node.js')(
-              ctrlModule, ctrlModule.exports, requireShim
+            var realWin = window;
+            var fakeWin = realWin;
+            if (typeof Proxy !== 'undefined') {
+              fakeWin = new Proxy(realWin, {
+                get: function (t, p) {
+                  if (p === 'location') return FAKE_LOC;
+                  if (p === 'window' || p === 'self' || p === 'globalThis') return fakeWin;
+                  return t[p];
+                },
+                set: function (t, p, v) { t[p] = v; return true; }
+              });
+            }
+            new Function('module', 'exports', 'require', 'location', 'window', 'self', 'globalThis',
+              controlsText + '\n//# sourceURL=cctv-controls-node.js')(
+              ctrlModule, ctrlModule.exports, requireShim, FAKE_LOC, fakeWin, fakeWin, fakeWin
             );
             var JA = window.__CCTV_JA;
             if (!JA) throw new Error('cctv drm init failed');
@@ -403,31 +440,6 @@
     if (buf.length < 188 || buf[0] !== 0x47) return buf;
     var pid = findVideoPid(buf);
     var groups = collectVideoPes(buf, pid);
-    // UPDATEPLAYER 会按 MemoryExtend 分配/调整缓冲区，逐 NAL 调用代价很高；
-    // 先求出本分片最大 NAL 所需容量，每个分片只调用一次。
-    var maxSlack = 2048;
-    for (var pi = 0; pi < groups.length; pi++) {
-      var pPes = groups[pi];
-      var pParts = [];
-      for (var pj = 0; pj < pPes.slots.length; pj++) {
-        var ps = pPes.slots[pj];
-        if (ps.payloadLen > 0) pParts.push(src.subarray(ps.payloadOff, ps.payloadOff + ps.payloadLen));
-      }
-      var pFull = window.__concatBytes(pParts);
-      if (pFull.length < 9 || pFull[0] !== 0 || pFull[1] !== 0 || pFull[2] !== 1) continue;
-      var pHdrLen = 9 + pFull[8];
-      if (pHdrLen >= pFull.length) continue;
-      var pSpans = splitNals(pFull.subarray(pHdrLen));
-      for (var pk = 0; pk < pSpans.length; pk++) {
-        var pLen = pSpans[pk].end - pSpans[pk].start;
-        if (pLen >= 4) {
-          var pSlack = Math.max(2048, Math.ceil(pLen / 2) + 64);
-          if (pSlack > maxSlack) maxSlack = pSlack;
-        }
-      }
-    }
-    JA.MemoryExtend = maxSlack;
-    JA.moduleActive(inst, TAG, JA.UPDATEPLAYER);
     for (var gi = 0; gi < groups.length; gi++) {
       var pes = groups[gi];
       var parts = [];
@@ -449,10 +461,12 @@
         pieces.push(es.subarray(sp.scStart, sp.start));
         var nal = es.subarray(sp.start, sp.end);
         if (!nal.length) continue;
+        var slack = Math.max(2048, Math.ceil(nal.length / 2) + 64);
+        JA.MemoryExtend = slack;
+        JA.moduleActive(inst, TAG, JA.UPDATEPLAYER);
         if (nal.length >= 4) {
           var res = JA.moduleDecData(inst, TAG, new Uint8Array(nal), JA.LIVEVIDEO);
           if (!res || !res.length) {
-            var slack = Math.max(2048, Math.ceil(nal.length / 2) + 64);
             JA.MemoryExtend = Math.max(slack * 2, nal.length * 2 + 2048);
             JA.moduleActive(inst, TAG, JA.UPDATEPLAYER);
             res = JA.moduleDecData(inst, TAG, new Uint8Array(nal), JA.LIVEVIDEO);
