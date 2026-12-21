@@ -2,7 +2,6 @@ package com.clearotttv.tv
 
 import android.annotation.SuppressLint
 import android.os.Bundle
-import android.view.GestureDetector
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -31,9 +30,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var player: ExoPlayer
     private lateinit var root: FrameLayout
     private lateinit var overlay: ChannelOverlayView
-    private var gestureDetector: GestureDetector? = null
     private var downInOverlay = false
     private var overlayVisibleAtDown = false
+    private var downX = 0f
+    private var downY = 0f
+    private var touchMoved = false
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -62,39 +63,34 @@ class MainActivity : AppCompatActivity() {
         overlay.onPlay = { channel, sourceIndex -> playEntry(channel.sources[sourceIndex]) }
         overlay.onItemClicked = { hideOverlay() }
 
-        gestureDetector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onDown(e: MotionEvent): Boolean = true
-
-            override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
-                if (e1 == null) return false
-                val dx = e2.x - e1.x
-                val dy = e2.y - e1.y
-                if (abs(dx) > dp(60) && abs(dx) > abs(dy) * 1.3f) {
-                    changeSource(if (dx < 0) 1 else -1)
-                    return true
-                }
-                return false
-            }
-
-            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-                if (overlayVisibleAtDown && downInOverlay) return false
-                if (overlay.visibility == View.VISIBLE) hideOverlay() else showOverlay()
-                return true
-            }
-        })
-
         overlay.start()
         showOverlay()
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
-        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
-            overlayVisibleAtDown = overlay.visibility == View.VISIBLE
-            downInOverlay = overlayVisibleAtDown &&
-                ev.x >= overlay.left && ev.x <= overlay.right &&
-                ev.y >= overlay.top && ev.y <= overlay.bottom
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                downX = ev.x
+                downY = ev.y
+                touchMoved = false
+                overlayVisibleAtDown = overlay.visibility == View.VISIBLE
+                downInOverlay = overlayVisibleAtDown &&
+                    ev.x >= overlay.left && ev.x <= overlay.right &&
+                    ev.y >= overlay.top && ev.y <= overlay.bottom
+            }
+            MotionEvent.ACTION_MOVE -> {
+                if (abs(ev.x - downX) > dp(12) || abs(ev.y - downY) > dp(12)) touchMoved = true
+            }
+            MotionEvent.ACTION_UP -> {
+                val dx = ev.x - downX
+                val dy = ev.y - downY
+                if (touchMoved && abs(dx) > dp(60) && abs(dx) > abs(dy) * 1.3f) {
+                    changeSource(if (dx < 0) 1 else -1)
+                } else if (!touchMoved && !downInOverlay) {
+                    if (overlayVisibleAtDown) hideOverlay() else showOverlay()
+                }
+            }
         }
-        gestureDetector?.onTouchEvent(ev)
         return super.dispatchTouchEvent(ev)
     }
 
