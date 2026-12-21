@@ -24,6 +24,7 @@ object X5Runtime {
         val downloading: Boolean,
         val progress: Int,
         val version: Int,
+        val installReady: Boolean,
         val message: String,
     )
 
@@ -58,6 +59,10 @@ object X5Runtime {
         private set
 
     @Volatile
+    var installReady: Boolean = false
+        private set
+
+    @Volatile
     var lastMessage: String = "X5 内核未初始化"
         private set
 
@@ -70,7 +75,7 @@ object X5Runtime {
         listeners.remove(listener)
     }
 
-    fun status(): Status = Status(active, initialized, downloading, progress, version, lastMessage)
+    fun status(): Status = Status(active, initialized, downloading, progress, version, installReady, lastMessage)
 
     /** 应用启动时调用；重复调用不会重复初始化。 */
     fun initialize(context: Context) {
@@ -90,6 +95,7 @@ object X5Runtime {
         started = true
         downloading = false
         progress = 0
+        installReady = false
         lastMessage = "正在初始化 X5 内核..."
         publish()
 
@@ -124,6 +130,7 @@ object X5Runtime {
 
                 override fun onInstallFinish(errCode: Int) {
                     downloading = false
+                    installReady = errCode == 200
                     lastMessage = if (errCode == 200) {
                         val isX5 = runCatching { QbSdk.isX5Core() }.getOrDefault(false)
                         if (isX5) {
@@ -164,7 +171,10 @@ object X5Runtime {
                             .take(160)
                         "X5 内核未就绪，当前使用系统 WebView" + if (help.isEmpty()) "" else "：$help"
                     }
-                    if (active) JsRuntime.invalidate()
+                    if (active) {
+                        installReady = true
+                        JsRuntime.invalidate()
+                    }
                     Log.i(TAG, lastMessage)
                     publish()
                 }
@@ -173,6 +183,7 @@ object X5Runtime {
             Log.w(TAG, "init failed", e)
             initialized = true
             active = false
+            installReady = false
             lastMessage = "X5 内核初始化失败：${e.message ?: e.javaClass.simpleName}"
             publish()
         }

@@ -127,9 +127,9 @@ object JsRuntime {
                                 settings.domStorageEnabled = false
                                 settings.allowFileAccess = true
                                 @Suppress("DEPRECATION")
-                                settings.allowFileAccessFromFileURLs = true
+                                settings.setAllowFileAccessFromFileURLs(true)
                                 @Suppress("DEPRECATION")
-                                settings.allowUniversalAccessFromFileURLs = true
+                                settings.setAllowUniversalAccessFromFileURLs(true)
                                 wv.setBackgroundColor(0)
                                 wv.webViewClient = object : X5WebViewClient() {
                                     override fun onReceivedError(

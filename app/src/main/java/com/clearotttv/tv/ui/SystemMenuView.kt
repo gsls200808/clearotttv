@@ -242,7 +242,7 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
                     if (!dialog.isShowing) return@post
                     statusText.visibility = VISIBLE
                     statusText.text = status.message
-                    if (status.active && status.initialized) {
+                    if (status.installReady && status.initialized) {
                         restartReady = true
                         installButton.isEnabled = true
                         installButton.text = "重启应用生效"
@@ -284,7 +284,8 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
         val pending = PendingIntent.getActivity(context.applicationContext, 0, launchIntent, flags)
         val alarm = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
         alarm?.set(AlarmManager.RTC, System.currentTimeMillis() + 500, pending)
-        if (context is android.app.Activity) context.finish()
+        val ctx = context
+        if (ctx is android.app.Activity) ctx.finish()
         Runtime.getRuntime().exit(0)
     }
 
