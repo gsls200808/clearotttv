@@ -33,8 +33,8 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
                         "application/vnd.apple.mpegurl; charset=utf-8",
                         text,
                     )
-                    res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate")
-                    res.setHeader("Access-Control-Allow-Origin", "*")
+                    res.addHeader("Cache-Control", "no-cache, no-store, must-revalidate")
+                    res.addHeader("Access-Control-Allow-Origin", "*")
                     res
                 }
 
@@ -43,18 +43,23 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
                         params["tsurl"]?.firstOrNull(),
                         session.headers["range"],
                     )
+                    val status = if (result.status == 206) {
+                        Response.Status.PARTIAL_CONTENT
+                    } else {
+                        Response.Status.OK
+                    }
                     val res = newFixedLengthResponse(
-                        result.status,
+                        status,
                         "video/mp2t",
                         ByteArrayInputStream(result.body),
                         result.body.size.toLong(),
                     )
-                    res.setHeader("Accept-Ranges", "bytes")
+                    res.addHeader("Accept-Ranges", "bytes")
                     if (result.contentRange != null) {
-                        res.setHeader("Content-Range", result.contentRange)
+                        res.addHeader("Content-Range", result.contentRange)
                     }
-                    res.setHeader("Cache-Control", "public, max-age=60")
-                    res.setHeader("Access-Control-Allow-Origin", "*")
+                    res.addHeader("Cache-Control", "public, max-age=60")
+                    res.addHeader("Access-Control-Allow-Origin", "*")
                     res
                 }
 
@@ -87,7 +92,7 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
             "application/json; charset=utf-8",
             body,
         )
-        res.setHeader("Access-Control-Allow-Origin", "*")
+        res.addHeader("Access-Control-Allow-Origin", "*")
         return res
     }
 }
