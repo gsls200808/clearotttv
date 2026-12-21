@@ -43,6 +43,7 @@ class MainActivity : AppCompatActivity() {
     private val hideBanner = Runnable { channelBanner.visibility = View.GONE }
     private var exitDialog: AlertDialog? = null
     private var downInOverlay = false
+    private var downInMenuZone = false
     private var overlayVisibleAtDown = false
     private var downX = 0f
     private var downY = 0f
@@ -122,6 +123,10 @@ class MainActivity : AppCompatActivity() {
                 downInOverlay = overlayVisibleAtDown &&
                     ev.x >= overlay.left && ev.x <= overlay.right &&
                     ev.y >= overlay.top && ev.y <= overlay.bottom
+                // 手机没有菜单键：右侧三分之一区域等同于菜单键，打开系统菜单
+                val width = root.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
+                downInMenuZone = systemMenu.visibility != View.VISIBLE && !downInOverlay &&
+                    ev.x >= width * 2f / 3f
             }
             MotionEvent.ACTION_MOVE -> {
                 if (abs(ev.x - downX) > dp(12) || abs(ev.y - downY) > dp(12)) touchMoved = true
@@ -131,6 +136,9 @@ class MainActivity : AppCompatActivity() {
                 val dy = ev.y - downY
                 if (touchMoved && abs(dx) > dp(60) && abs(dx) > abs(dy) * 1.3f) {
                     changeSource(if (dx < 0) 1 else -1)
+                } else if (!touchMoved && downInMenuZone) {
+                    toggleSystemMenu()
+                    return true
                 } else if (!touchMoved && !downInOverlay) {
                     toggleMenu()
                 }
