@@ -87,8 +87,12 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
 
     private fun errorJson(statusCode: Int, message: String): Response {
         val body = """{"statusCode":$statusCode,"message":"$message"}"""
+        val status = object : Response.IStatus {
+            override fun getDescription(): String = "Status $statusCode"
+            override fun getRequestStatus(): Int = statusCode
+        }
         val res = newFixedLengthResponse(
-            statusCode,
+            status,
             "application/json; charset=utf-8",
             body,
         )

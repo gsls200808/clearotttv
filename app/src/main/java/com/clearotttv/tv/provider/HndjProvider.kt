@@ -1,6 +1,7 @@
 package com.clearotttv.tv.provider
 
 import okhttp3.Dns
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.security.MessageDigest
@@ -89,7 +90,7 @@ class HndjProvider {
     /** 仅允许 hndyjyfw.gov.cn 及其子域，防止被当作开放代理 */
     private fun validateMediaUrl(url: String): String {
         val u = try {
-            okhttp3.HttpUrl.Companion.toHttpUrl(url)
+            url.toHttpUrl()
         } catch (e: Exception) {
             throw HndjForbiddenException("invalid url")
         }
@@ -120,7 +121,7 @@ class HndjProvider {
 
     private fun parsePlaylist(text: String, playlistUrl: String): List<UpstreamEntry> {
         val entries = ArrayList<UpstreamEntry>()
-        val base = okhttp3.HttpUrl.Companion.toHttpUrl(playlistUrl)
+        val base = playlistUrl.toHttpUrl()
         var duration: Double? = null
         for (raw in text.split(Regex("\r?\n"))) {
             val line = raw.trim()
@@ -253,10 +254,10 @@ class HndjProvider {
 
     fun getSegment(tsurl: String?, rangeHeader: String?): SegResult {
         if (tsurl.isNullOrEmpty()) throw HndjForbiddenException("missing url")
-        var decoded = tsurl
+        var decoded: String = tsurl
         if (Regex("^https?%3A", RegexOption.IGNORE_CASE).containsMatchIn(decoded)) {
             try {
-                decoded = java.net.URLDecoder.decode(decoded, "UTF-8")
+                decoded = java.net.URLDecoder.decode(decoded, "UTF-8") ?: decoded
             } catch (e: Exception) {
                 // 保持原值由校验处理
             }
