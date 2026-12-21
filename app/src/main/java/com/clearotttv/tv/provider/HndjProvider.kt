@@ -21,7 +21,7 @@ class HndjForbiddenException(message: String) : RuntimeException(message)
  * 2. 上游多节点 MEDIA-SEQUENCE 不一致，本地维护单调递增序列号
  * 3. 分片走本地代理，规避 UA 限制并缓存
  */
-class HndjProvider {
+class HndjProvider : TvProvider {
 
     companion object {
         val CHANNELS = listOf(
@@ -41,6 +41,26 @@ class HndjProvider {
         private const val SIG_CACHE_TTL_MS = 5 * 60 * 1000L
         private const val SEGMENT_CACHE_TTL_MS = 120 * 1000L
         private const val SIG_RANGE = "bytes=0-65535"
+    }
+
+    override val module: String = "hndj"
+
+    override fun getPlaylist(baseUrl: String, params: Map<String, String>): PlaylistResult {
+        return PlaylistResult.M3u8(
+            getPlaylist(baseUrl, params["channelId"], params["vodId"])
+        )
+    }
+
+    override fun getSegment(params: Map<String, String>, range: String?): SegmentResult {
+        val direct = params["tsurl"]
+        val target = if (!direct.isNullOrEmpty()) {
+            direct
+        } else {
+            val u = params["u"] ?: throw HndjForbiddenException("missing url")
+            String(HttpUtil.b64UrlDecode(u), Charsets.UTF_8)
+        }
+        val r = getSegment(target, range)
+        return SegmentResult(r.status, r.body, r.contentRange)
     }
 
     private data class UpstreamEntry(val duration: Double, var url: String)

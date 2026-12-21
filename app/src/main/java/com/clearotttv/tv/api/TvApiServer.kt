@@ -1,76 +1,112 @@
 package com.clearotttv.tv.api
 
+import com.clearotttv.tv.provider.AdyProvider
+import com.clearotttv.tv.provider.ApiError
+import com.clearotttv.tv.provider.CctvProvider
+import com.clearotttv.tv.provider.ChannelCatalog
+import com.clearotttv.tv.provider.CztvProvider
+import com.clearotttv.tv.provider.FhxProvider
+import com.clearotttv.tv.provider.FjtvProvider
+import com.clearotttv.tv.provider.GdtvProvider
 import com.clearotttv.tv.provider.HndjForbiddenException
 import com.clearotttv.tv.provider.HndjProvider
+import com.clearotttv.tv.provider.HnProvider
+import com.clearotttv.tv.provider.JstvProvider
+import com.clearotttv.tv.provider.JxntvProvider
+import com.clearotttv.tv.provider.KankanProvider
+import com.clearotttv.tv.provider.MiguProvider
+import com.clearotttv.tv.provider.PlaylistResult
+import com.clearotttv.tv.provider.QtvProvider
+import com.clearotttv.tv.provider.SztvProvider
+import com.clearotttv.tv.provider.TvProvider
+import com.clearotttv.tv.provider.XhncProvider
+import com.clearotttv.tv.provider.XuexiProvider
+import com.clearotttv.tv.provider.YspProvider
 import fi.iki.elonen.NanoHTTPD
 import java.io.ByteArrayInputStream
 
 /**
  * 内置清流 HTTP 服务（路线 B 第一层）
- * 路由与现有 NestJS 服务保持一致：
- *   GET /api/hndj/video?vodId=xxx   -> 本地 m3u8（分片已改写为 /api/hndj/ts）
- *   GET /api/hndj/ts?tsurl=xxx      -> 分片代理，支持 Range
- *   GET /api/channels               -> 频道清单 JSON
+ * 路由与 NestJS 服务保持一致：
+ *   GET /api/{module}/video?vodId=xxx -> m3u8 或 302 直链
+ *   GET /api/{module}/seg?u=xxx       -> 分片代理，支持 Range（hndj 为 /api/hndj/ts?tsurl=xxx）
+ *   GET /api/migu/info?vodId=xxx      -> 咪咕频道信息
+ *   GET /api/m3u?groups=央视,卫视      -> 聚合 m3u（央视/卫视/教育/数字付费/各省/电影/电视剧/少儿/其它）
+ *   GET /api/channels                 -> 聚合频道清单 JSON
  */
 class TvApiServer(port: Int) : NanoHTTPD(port) {
 
-    private val hndj = HndjProvider()
+    private val providers: Map<String, TvProvider> by lazy {
+        listOf(
+            HndjProvider(),
+            HnProvider(),
+            FhxProvider(),
+            CztvProvider(),
+            FjtvProvider(),
+            JstvProvider(),
+            JxntvProvider(),
+            QtvProvider(),
+            SztvProvider(),
+            XhncProvider(),
+            KankanProvider(),
+            XuexiProvider(),
+            MiguProvider(),
+            CctvProvider(),
+            GdtvProvider(),
+            YspProvider(),
+            AdyProvider(),
+        ).associateBy { it.module }
+    }
 
     override fun serve(session: IHTTPSession): Response {
         val uri = session.uri
-        val params = session.parameters
+        val params = HashMap<String, String>()
+        for ((k, v) in session.parameters) {
+            if (v.isEmpty()) continue
+            params[k] = if (k == "groups" || k == "group") v.joinToString(",") else v[0]
+        }
+        val host = session.headers["host"] ?: "127.0.0.1:$listeningPort"
+        val base = "http://$host"
+
         return try {
-            when (uri) {
-                "/api/hndj/video", "/api/hndj/video.m3u8" -> {
-                    val base = "http://" + (session.headers["host"] ?: "127.0.0.1:$listeningPort")
-                    val text = hndj.getPlaylist(
-                        base,
-                        params["channelId"]?.firstOrNull(),
-                        params["vodId"]?.firstOrNull(),
-                    )
+            when {
+                session.method == Method.OPTIONS -> {
+                    val res = newFixedLengthResponse(Response.Status.NO_CONTENT, MIME_PLAINTEXT, "")
+                    res.addHeader("Access-Control-Allow-Origin", "*")
+                    res.addHeader("Access-Control-Allow-Methods", "GET, OPTIONS")
+                    res.addHeader("Access-Control-Allow-Headers", "*")
+                    res
+                }
+
+                uri == "/api/m3u" || uri == "/api/m3u.m3u8" ||
+                    uri == "/m3u" || uri == "/m3u.m3u8" ||
+                    uri == "/api/all.m3u" || uri == "/all.m3u" ||
+                    uri == "/api/all.m3u8" || uri == "/all.m3u8" -> {
+                    val text = ChannelCatalog.buildM3u(base, params["groups"] ?: params["group"])
                     val res = newFixedLengthResponse(
                         Response.Status.OK,
-                        "application/vnd.apple.mpegurl; charset=utf-8",
+                        "audio/x-mpegurl; charset=utf-8",
                         text,
                     )
-                    res.addHeader("Cache-Control", "no-cache, no-store, must-revalidate")
+                    res.addHeader("Content-Disposition", "inline; filename=\"clearotttv.m3u\"")
+                    res.addHeader("Cache-Control", "no-cache")
                     res.addHeader("Access-Control-Allow-Origin", "*")
                     res
                 }
 
-                "/api/hndj/ts" -> {
-                    val result = hndj.getSegment(
-                        params["tsurl"]?.firstOrNull(),
-                        session.headers["range"],
-                    )
-                    val status = if (result.status == 206) {
-                        Response.Status.PARTIAL_CONTENT
-                    } else {
-                        Response.Status.OK
-                    }
+                uri == "/api/channels" -> {
+                    val json = ChannelCatalog.channelsJson(base)
                     val res = newFixedLengthResponse(
-                        status,
-                        "video/mp2t",
-                        ByteArrayInputStream(result.body),
-                        result.body.size.toLong(),
+                        Response.Status.OK,
+                        "application/json; charset=utf-8",
+                        json,
                     )
-                    res.addHeader("Accept-Ranges", "bytes")
-                    if (result.contentRange != null) {
-                        res.addHeader("Content-Range", result.contentRange)
-                    }
-                    res.addHeader("Cache-Control", "public, max-age=60")
+                    res.addHeader("Cache-Control", "no-cache")
                     res.addHeader("Access-Control-Allow-Origin", "*")
                     res
                 }
 
-                "/api/channels" -> {
-                    val json = HndjProvider.CHANNELS.joinToString(
-                        prefix = "[", postfix = "]"
-                    ) {
-                        """{"vodId":"${it.vodId}","name":"${it.name}"}"""
-                    }
-                    newFixedLengthResponse(Response.Status.OK, "application/json; charset=utf-8", json)
-                }
+                uri.startsWith("/api/") -> handleApi(uri, params, session, base)
 
                 else -> newFixedLengthResponse(
                     Response.Status.NOT_FOUND,
@@ -78,6 +114,8 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
                     "not found",
                 )
             }
+        } catch (e: ApiError) {
+            errorJson(e.status, e.message ?: "API not available")
         } catch (e: HndjForbiddenException) {
             errorJson(403, e.message ?: "forbidden")
         } catch (e: Exception) {
@@ -85,8 +123,101 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
         }
     }
 
+    private fun handleApi(
+        uri: String,
+        params: Map<String, String>,
+        session: IHTTPSession,
+        base: String,
+    ): Response {
+        val parts = uri.split('/').filter { it.isNotEmpty() }
+        if (parts.size < 3 || parts[0] != "api") throw ApiError(404, "not found")
+        val module = parts[1].lowercase()
+        val action = parts[2].lowercase()
+        val provider = providers[module] ?: throw ApiError(404, "unknown module")
+
+        if (module == "migu" && action == "info") {
+            val json = (provider as MiguProvider).getInfo(params["vodId"])
+            val res = newFixedLengthResponse(
+                Response.Status.OK,
+                "application/json; charset=utf-8",
+                json,
+            )
+            res.addHeader("Cache-Control", "no-cache")
+            res.addHeader("Access-Control-Allow-Origin", "*")
+            return res
+        }
+
+        return when (action) {
+            "video", "video.m3u8", "playlist", "playlist.m3u8" ->
+                handlePlaylist(provider, base, params)
+
+            "seg", "ts" ->
+                handleSegment(provider, params, session.headers["range"])
+
+            else -> throw ApiError(404, "not found")
+        }
+    }
+
+    private fun handlePlaylist(
+        provider: TvProvider,
+        base: String,
+        params: Map<String, String>,
+    ): Response {
+        return when (val result = provider.getPlaylist(base, params)) {
+            is PlaylistResult.M3u8 -> {
+                val res = newFixedLengthResponse(
+                    Response.Status.OK,
+                    "application/vnd.apple.mpegurl; charset=utf-8",
+                    result.text,
+                )
+                res.addHeader("Cache-Control", "no-cache, no-store, must-revalidate")
+                res.addHeader("Access-Control-Allow-Origin", "*")
+                res
+            }
+
+            is PlaylistResult.Redirect -> {
+                val res = newFixedLengthResponse(STATUS_FOUND, MIME_PLAINTEXT, "")
+                res.addHeader("Location", result.url)
+                res.addHeader("Cache-Control", "no-cache, no-store, must-revalidate")
+                res.addHeader("Access-Control-Allow-Origin", "*")
+                res
+            }
+        }
+    }
+
+    private fun handleSegment(
+        provider: TvProvider,
+        params: Map<String, String>,
+        range: String?,
+    ): Response {
+        val result = provider.getSegment(params, range)
+        val status = if (result.status == 206) {
+            Response.Status.PARTIAL_CONTENT
+        } else {
+            Response.Status.OK
+        }
+        val res = newFixedLengthResponse(
+            status,
+            "video/mp2t",
+            ByteArrayInputStream(result.body),
+            result.body.size.toLong(),
+        )
+        res.addHeader("Accept-Ranges", "bytes")
+        if (result.contentRange != null) {
+            res.addHeader("Content-Range", result.contentRange)
+        }
+        res.addHeader("Cache-Control", "no-cache")
+        res.addHeader("Access-Control-Allow-Origin", "*")
+        return res
+    }
+
     private fun errorJson(statusCode: Int, message: String): Response {
-        val body = """{"statusCode":$statusCode,"message":"$message"}"""
+        val escaped = message
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\n", " ")
+            .replace("\r", " ")
+        val body = """{"statusCode":$statusCode,"message":"$escaped"}"""
         val status = object : Response.IStatus {
             override fun getDescription(): String = "Status $statusCode"
             override fun getRequestStatus(): Int = statusCode
@@ -98,5 +229,12 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
         )
         res.addHeader("Access-Control-Allow-Origin", "*")
         return res
+    }
+
+    companion object {
+        private val STATUS_FOUND: Response.IStatus = object : Response.IStatus {
+            override fun getDescription(): String = "Found"
+            override fun getRequestStatus(): Int = 302
+        }
     }
 }

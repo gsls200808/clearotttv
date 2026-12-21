@@ -9,7 +9,8 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.clearotttv.tv.api.ApiForegroundService
-import com.clearotttv.tv.provider.HndjProvider
+import com.clearotttv.tv.provider.ChannelCatalog
+import java.net.URLEncoder
 
 /**
  * 路线 B 第二层：播放器只播 127.0.0.1 本地清流地址，
@@ -28,16 +29,18 @@ class MainActivity : AppCompatActivity() {
         player = ExoPlayer.Builder(this).build()
         findViewById<PlayerView>(R.id.player_view).player = player
 
-        val channels = HndjProvider.CHANNELS
+        val channels = ChannelCatalog.orderedEntries()
         findViewById<ListView>(R.id.channel_list).apply {
             adapter = ArrayAdapter(
                 this@MainActivity,
                 android.R.layout.simple_list_item_1,
-                channels.map { it.name },
+                channels.map { "[${it.group}] ${it.name} · ${it.providerGroup}" },
             )
             setOnItemClickListener { _, _, pos, _ ->
+                val ch = channels[pos]
                 val url = "http://127.0.0.1:${ApiForegroundService.PORT}" +
-                    "/api/hndj/video.m3u8?vodId=${channels[pos].vodId}"
+                    "/api/${ch.module}/video.m3u8?vodId=" +
+                    URLEncoder.encode(ch.vodId, "UTF-8")
                 // URL 无 .m3u8 后缀时 ExoPlayer 会误判为渐进流，这里显式指定 HLS 类型
                 val item = MediaItem.Builder()
                     .setUri(url)

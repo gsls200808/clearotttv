@@ -1,0 +1,172 @@
+package com.clearotttv.tv.provider
+
+import android.util.Base64
+import java.net.HttpURLConnection
+import java.net.Socket
+import java.net.URL
+import java.net.URLEncoder
+import java.security.MessageDigest
+import javax.net.ssl.HttpsURLConnection
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
+
+/**
+ * 轻量 HTTP + 编解码工具，替代 OkHttp，兼容 Android 4.3(API 18)+。
+ * 旧设备默认可能未启用 TLS 1.2，这里强制开启。
+ */
+object HttpUtil {
+
+    data class Response(
+        val status: Int,
+        val headers: Map<String, String>,
+        val body: ByteArray,
+        val finalUrl: String = "",
+    ) {
+        fun text(): String = String(body, Charsets.UTF_8)
+        fun header(name: String): String? =
+            headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+    }
+
+    private val tlsFactory: SSLSocketFactory by lazy {
+        val base = SSLContext.getInstance("TLS").apply { init(null, null, null) }.socketFactory
+        object : SSLSocketFactory() {
+            private fun enableTls(s: SSLSocket): Socket {
+                val supported = s.supportedProtocols.toSet()
+                val desired = listOf("TLSv1.3", "TLSv1.2", "TLSv1.1", "TLSv1")
+                    .filter { it in supported }
+                if (desired.isNotEmpty()) s.enabledProtocols = desired.toTypedArray()
+                return s
+            }
+
+            override fun createSocket(): Socket = enableTls(base.createSocket() as SSLSocket)
+            override fun createSocket(s: Socket, host: String, port: Int, autoClose: Boolean): Socket =
+                enableTls(base.createSocket(s, host, port, autoClose) as SSLSocket)
+            override fun createSocket(host: String, port: Int): Socket =
+                enableTls(base.createSocket(host, port) as SSLSocket)
+            override fun createSocket(host: String, port: Int, localHost: java.net.InetAddress, localPort: Int): Socket =
+                enableTls(base.createSocket(host, port, localHost, localPort) as SSLSocket)
+            override fun createSocket(host: java.net.InetAddress, port: Int): Socket =
+                enableTls(base.createSocket(host, port) as SSLSocket)
+            override fun createSocket(address: java.net.InetAddress, port: Int, localAddress: java.net.InetAddress, localPort: Int): Socket =
+                enableTls(base.createSocket(address, port, localAddress, localPort) as SSLSocket)
+            override fun getDefaultCipherSuites(): Array<String> = base.defaultCipherSuites
+            override fun getSupportedCipherSuites(): Array<String> = base.supportedCipherSuites
+        }
+    }
+
+    fun request(
+        url: String,
+        method: String = "GET",
+        headers: Map<String, String> = emptyMap(),
+        body: ByteArray? = null,
+        timeoutMs: Int = 12000,
+        followRedirects: Boolean = true,
+    ): Response {
+        var conn: HttpURLConnection? = null
+        try {
+            conn = URL(url).openConnection() as HttpURLConnection
+            if (conn is HttpsURLConnection) {
+                conn.sslSocketFactory = tlsFactory
+            }
+            conn.connectTimeout = timeoutMs
+            conn.readTimeout = timeoutMs
+            conn.instanceFollowRedirects = followRedirects
+            conn.requestMethod = method
+            for ((k, v) in headers) conn.setRequestProperty(k, v)
+            if (body != null) {
+                conn.doOutput = true
+                conn.setFixedLengthStreamingMode(body.size)
+                conn.outputStream.use { it.write(body) }
+            }
+            val status = conn.responseCode
+            val hs = HashMap<String, String>()
+            conn.headerFields?.forEach { (k, v) ->
+                if (k != null && v != null && v.isNotEmpty()) hs[k] = v.joinToString(", ")
+            }
+            val stream = try {
+                if (status in 200..399) conn.inputStream else conn.errorStream
+            } catch (e: Exception) {
+                conn.errorStream
+            }
+            val bytes = try {
+                stream?.use { it.readBytes() } ?: ByteArray(0)
+            } catch (e: Exception) {
+                ByteArray(0)
+            }
+            return Response(status, hs, bytes, conn.url?.toString() ?: url)
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    fun get(url: String, headers: Map<String, String> = emptyMap(), timeoutMs: Int = 12000): Response =
+        request(url, "GET", headers, null, timeoutMs, true)
+
+    fun postJson(url: String, json: String, headers: Map<String, String> = emptyMap(), timeoutMs: Int = 12000): Response =
+        request(
+            url,
+            "POST",
+            headers + mapOf("Content-Type" to "application/json"),
+            json.toByteArray(Charsets.UTF_8),
+            timeoutMs,
+            true,
+        )
+
+    fun postForm(url: String, form: String, headers: Map<String, String> = emptyMap(), timeoutMs: Int = 12000): Response =
+        request(
+            url,
+            "POST",
+            headers + mapOf("Content-Type" to "application/x-www-form-urlencoded"),
+            form.toByteArray(Charsets.UTF_8),
+            timeoutMs,
+            true,
+        )
+
+    /** 相对地址转绝对地址 */
+    fun resolveUrl(base: String, ref: String): String {
+        return try {
+            URL(URL(base), ref).toString()
+        } catch (e: Exception) {
+            ref
+        }
+    }
+
+    fun md5Hex(s: String): String = md5Hex(s.toByteArray(Charsets.UTF_8))
+    fun sha256Hex(s: String): String = sha256Hex(s.toByteArray(Charsets.UTF_8))
+
+    fun md5Hex(bytes: ByteArray): String = hex(MessageDigest.getInstance("MD5").digest(bytes))
+    fun sha256Hex(bytes: ByteArray): String = hex(MessageDigest.getInstance("SHA-256").digest(bytes))
+
+    fun hex(bytes: ByteArray): String {
+        val sb = StringBuilder(bytes.size * 2)
+        for (b in bytes) {
+            val v = b.toInt() and 0xFF
+            sb.append("0123456789abcdef"[v ushr 4])
+            sb.append("0123456789abcdef"[v and 0x0F])
+        }
+        return sb.toString()
+    }
+
+    fun hexToBytes(hex: String): ByteArray {
+        val s = hex.trim()
+        val out = ByteArray(s.length / 2)
+        for (i in out.indices) {
+            out[i] = ((Character.digit(s[i * 2], 16) shl 4) or Character.digit(s[i * 2 + 1], 16)).toByte()
+        }
+        return out
+    }
+
+    fun b64Encode(bytes: ByteArray): String = Base64.encodeToString(bytes, Base64.NO_WRAP)
+    fun b64Decode(s: String): ByteArray = Base64.decode(s, Base64.DEFAULT)
+
+    fun b64UrlEncode(bytes: ByteArray): String =
+        Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+
+    fun b64UrlDecode(s: String): ByteArray =
+        Base64.decode(s, Base64.URL_SAFE or Base64.NO_PADDING)
+
+    fun urlEncode(s: String): String = URLEncoder.encode(s, "UTF-8")
+
+    fun urlDecode(s: String): String = java.net.URLDecoder.decode(s, "UTF-8")
+}
