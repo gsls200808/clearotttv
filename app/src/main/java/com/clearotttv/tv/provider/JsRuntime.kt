@@ -6,10 +6,17 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
+import android.util.Log
 import android.view.ContextThemeWrapper
 import android.webkit.JavascriptInterface
-import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.webkit.WebView as SystemWebView
+import android.webkit.WebViewClient as SystemWebViewClient
+import com.tencent.smtt.export.external.interfaces.ConsoleMessage as X5ConsoleMessage
+import com.tencent.smtt.sdk.QbSdk
+import com.tencent.smtt.sdk.ValueCallback as X5ValueCallback
+import com.tencent.smtt.sdk.WebChromeClient as X5WebChromeClient
+import com.tencent.smtt.sdk.WebView as X5WebView
+import com.tencent.smtt.sdk.WebViewClient as X5WebViewClient
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
@@ -18,10 +25,15 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * 基于隐藏 WebView 的 JS/WASM 运行时，用于复用原 NestJS 项目中的 wasm 加密/解密逻辑。
+ *
+ * 优先使用腾讯 X5 WebView；X5 未就绪或初始化失败时回退系统 WebView。
  * 需在设置 WebView 前在主线程创建；所有调用为同步阻塞。
  */
 object JsRuntime {
     private const val ASSET_PAGE = "file:///android_asset/js/runtime.html"
+    private const val TAG = "JsRuntime"
+
+    private enum class Engine { X5, SYSTEM }
 
     private class Pending {
         val latch = CountDownLatch(1)
@@ -41,15 +53,45 @@ object JsRuntime {
     private val bytePending = ConcurrentHashMap<String, BytePending>()
     private val byteInputs = ConcurrentHashMap<String, ByteArray>()
     private val ids = AtomicLong(0)
-    @Volatile private var webView: WebView? = null
+    @Volatile private var systemWebView: SystemWebView? = null
+    @Volatile private var x5WebView: X5WebView? = null
+    @Volatile private var engine: Engine = Engine.SYSTEM
     @Volatile private var initError: String? = null
     @Volatile private var appContext: Context? = null
-    private val readyLatch = CountDownLatch(1)
+    @Volatile private var readyLatch = CountDownLatch(1)
     private val initLock = Any()
     @Volatile private var initialized = false
 
     fun attach(context: Context) {
         if (appContext == null) appContext = context.applicationContext
+        X5Runtime.initialize(context.applicationContext)
+    }
+
+    /** X5 内核安装/就绪后调用，下一次 JS 调用会重建隐藏 WebView。 */
+    fun invalidate() {
+        synchronized(initLock) {
+            if (!initialized && systemWebView == null && x5WebView == null) return
+            initialized = false
+            initError = null
+            readyLatch.countDown()
+            readyLatch = CountDownLatch(1)
+            systemWebView = null
+            x5WebView = null
+            engine = if (preferX5()) Engine.X5 else Engine.SYSTEM
+        }
+    }
+
+    fun engineName(): String = when (engine) {
+        Engine.X5 -> "X5 WebView"
+        Engine.SYSTEM -> "系统 WebView"
+    }
+
+    fun lastInitError(): String? = initError
+
+    private fun preferX5(): Boolean = try {
+        X5Runtime.active || QbSdk.isX5Core()
+    } catch (e: Throwable) {
+        false
     }
 
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
@@ -65,62 +107,182 @@ object JsRuntime {
                 return
             }
             val appCtx = context.applicationContext
-            val done = CountDownLatch(1)
-            mainHandler.post {
-                try {
-                    val ctx = ContextThemeWrapper(appCtx, android.R.style.Theme_DeviceDefault)
-                    val wv = WebView(ctx)
-                    val settings = wv.settings
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = false
-                    settings.allowFileAccess = true
-                    @Suppress("DEPRECATION")
-                    settings.allowFileAccessFromFileURLs = true
-                    @Suppress("DEPRECATION")
-                    settings.allowUniversalAccessFromFileURLs = true
-                    wv.setBackgroundColor(0)
-                    wv.webViewClient = object : WebViewClient() {
-                        override fun onReceivedError(
-                            view: WebView?,
-                            errorCode: Int,
-                            description: String?,
-                            failingUrl: String?,
-                        ) {
-                            android.util.Log.e("JsRuntime", "webview error $errorCode $description @ $failingUrl")
-                        }
-                    }
-                    wv.webChromeClient = object : android.webkit.WebChromeClient() {
-                        override fun onConsoleMessage(msg: android.webkit.ConsoleMessage?): Boolean {
-                            if (msg != null) {
-                                android.util.Log.w(
-                                    "JsRuntime",
-                                    "console ${msg.messageLevel()} ${msg.message()} @${msg.sourceId()}:${msg.lineNumber()}",
-                                )
+            val candidates = if (preferX5()) listOf(Engine.X5, Engine.SYSTEM) else listOf(Engine.SYSTEM)
+            val errors = ArrayList<String>()
+            var success = false
+
+            for (candidate in candidates) {
+                readyLatch = CountDownLatch(1)
+                val created = CountDownLatch(1)
+                var createError: String? = null
+                mainHandler.post {
+                    try {
+                        destroyViews()
+                        val ctx = ContextThemeWrapper(appCtx, android.R.style.Theme_DeviceDefault)
+                        when (candidate) {
+                            Engine.X5 -> {
+                                val wv = X5WebView(ctx)
+                                val settings = wv.settings
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = false
+                                settings.allowFileAccess = true
+                                @Suppress("DEPRECATION")
+                                settings.allowFileAccessFromFileURLs = true
+                                @Suppress("DEPRECATION")
+                                settings.allowUniversalAccessFromFileURLs = true
+                                wv.setBackgroundColor(0)
+                                wv.webViewClient = object : X5WebViewClient() {
+                                    override fun onReceivedError(
+                                        view: X5WebView?,
+                                        errorCode: Int,
+                                        description: String?,
+                                        failingUrl: String?,
+                                    ) {
+                                        Log.e(TAG, "x5 webview error $errorCode $description @ $failingUrl")
+                                    }
+                                }
+                                wv.webChromeClient = object : X5WebChromeClient() {
+                                    override fun onConsoleMessage(msg: X5ConsoleMessage?): Boolean {
+                                        if (msg != null) {
+                                            Log.w(
+                                                TAG,
+                                                "x5 console ${msg.messageLevel()} ${msg.message()} @${msg.sourceId()}:${msg.lineNumber()}",
+                                            )
+                                        }
+                                        return true
+                                    }
+                                }
+                                wv.addJavascriptInterface(Bridge(), "AndroidBridge")
+                                x5WebView = wv
                             }
-                            return true
+                            Engine.SYSTEM -> {
+                                val wv = SystemWebView(ctx)
+                                val settings = wv.settings
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = false
+                                settings.allowFileAccess = true
+                                @Suppress("DEPRECATION")
+                                settings.allowFileAccessFromFileURLs = true
+                                @Suppress("DEPRECATION")
+                                settings.allowUniversalAccessFromFileURLs = true
+                                wv.setBackgroundColor(0)
+                                wv.webViewClient = object : SystemWebViewClient() {
+                                    override fun onReceivedError(
+                                        view: SystemWebView?,
+                                        errorCode: Int,
+                                        description: String?,
+                                        failingUrl: String?,
+                                    ) {
+                                        Log.e(TAG, "system webview error $errorCode $description @ $failingUrl")
+                                    }
+                                }
+                                wv.webChromeClient = object : android.webkit.WebChromeClient() {
+                                    override fun onConsoleMessage(msg: android.webkit.ConsoleMessage?): Boolean {
+                                        if (msg != null) {
+                                            Log.w(
+                                                TAG,
+                                                "console ${msg.messageLevel()} ${msg.message()} @${msg.sourceId()}:${msg.lineNumber()}",
+                                            )
+                                        }
+                                        return true
+                                    }
+                                }
+                                wv.addJavascriptInterface(Bridge(), "AndroidBridge")
+                                systemWebView = wv
+                            }
                         }
+                        engine = candidate
+                        when (candidate) {
+                            Engine.X5 -> x5WebView?.loadUrl(ASSET_PAGE)
+                            Engine.SYSTEM -> systemWebView?.loadUrl(ASSET_PAGE)
+                        }
+                    } catch (e: Throwable) {
+                        createError = e.message ?: e.javaClass.simpleName
+                    } finally {
+                        created.countDown()
                     }
-                    wv.addJavascriptInterface(Bridge(), "AndroidBridge")
-                    webView = wv
-                    wv.loadUrl(ASSET_PAGE)
-                } catch (e: Throwable) {
-                    initError = e.message ?: e.javaClass.simpleName
-                    readyLatch.countDown()
-                } finally {
-                    done.countDown()
                 }
+                created.await(15, TimeUnit.SECONDS)
+                if (createError == null && readyLatch.await(18, TimeUnit.SECONDS)) {
+                    success = true
+                    break
+                }
+                errors.add(
+                    when {
+                        createError != null -> "$candidate: $createError"
+                        else -> "$candidate: JS runtime init timeout"
+                    },
+                )
+                mainHandler.post { destroyViews() }
             }
-            done.await(15, TimeUnit.SECONDS)
-            if (readyLatch.await(25, TimeUnit.SECONDS)) {
-                if (initError == null && webView == null) initError = "WebView unavailable"
-            } else if (initError == null) {
-                initError = "JS runtime init timeout"
+
+            if (!success) {
+                initError = errors.joinToString("；").ifEmpty { "WebView unavailable" }
+                readyLatch.countDown()
             }
             // 给模块初始加载留出短暂缓冲
             Thread.sleep(200)
             initialized = true
             if (initError != null) throw RuntimeException("JS runtime unavailable: $initError")
         }
+    }
+
+    private fun destroyViews() {
+        try { x5WebView?.destroy() } catch (ignore: Throwable) {}
+        try { systemWebView?.destroy() } catch (ignore: Throwable) {}
+        x5WebView = null
+        systemWebView = null
+    }
+
+    private fun evalNow(script: String, callback: ((String?) -> Unit)?) {
+        when (engine) {
+            Engine.X5 -> {
+                val wv = x5WebView
+                if (wv == null) {
+                    callback?.invoke(null)
+                    return
+                }
+                wv.evaluateJavascript(script, object : X5ValueCallback<String> {
+                    override fun onReceiveValue(value: String?) {
+                        callback?.invoke(value)
+                    }
+                })
+            }
+            Engine.SYSTEM -> {
+                val wv = systemWebView
+                if (wv == null) {
+                    callback?.invoke(null)
+                    return
+                }
+                if (Build.VERSION.SDK_INT >= 19) {
+                    wv.evaluateJavascript(script, android.webkit.ValueCallback<String> { value ->
+                        callback?.invoke(value)
+                    })
+                } else {
+                    try {
+                        wv.loadUrl("javascript:$script")
+                    } finally {
+                        callback?.invoke(null)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun dispatch(script: String, callback: ((String?) -> Unit)?): Boolean {
+        val posted = CountDownLatch(1)
+        var ok = false
+        mainHandler.post {
+            try {
+                evalNow(script, callback)
+                ok = true
+            } catch (e: Throwable) {
+                callback?.invoke("error: ${e.message ?: e.javaClass.simpleName}")
+            } finally {
+                posted.countDown()
+            }
+        }
+        return posted.await(15, TimeUnit.SECONDS)
     }
 
     private class Bridge {
@@ -185,27 +347,7 @@ object JsRuntime {
         byteInputs[id] = input
         try {
             val code = "window.__invokeBytes(${JSONObject.quote(id)}, ${JSONObject.quote(handler)}, ${input.size});"
-            val posted = CountDownLatch(1)
-            mainHandler.post {
-                val wv = webView
-                if (wv == null) {
-                    p.error = "WebView not initialized"
-                    p.latch.countDown()
-                } else {
-                    try {
-                        if (Build.VERSION.SDK_INT >= 19) {
-                            wv.evaluateJavascript(code, null)
-                        } else {
-                            wv.loadUrl("javascript:$code")
-                        }
-                    } catch (e: Throwable) {
-                        p.error = e.message ?: e.javaClass.simpleName
-                        p.latch.countDown()
-                    }
-                }
-                posted.countDown()
-            }
-            if (!posted.await(15, TimeUnit.SECONDS)) {
+            if (!dispatch(code, null)) {
                 throw RuntimeException("JS dispatch timeout: $handler")
             }
             if (!p.latch.await(timeoutMs, TimeUnit.MILLISECONDS)) {
@@ -227,36 +369,39 @@ object JsRuntime {
         val p = Pending()
         pending[id] = p
         val code = "window.__invoke(${JSONObject.quote(id)}, ${JSONObject.quote(handler)}, ${JSONObject.quote(argsJson)});"
-        val posted = CountDownLatch(1)
-        mainHandler.post {
-            val wv = webView
-            if (wv == null) {
-                p.error = "WebView not initialized"
-                p.latch.countDown()
-            } else {
-                try {
-                    if (Build.VERSION.SDK_INT >= 19) {
-                        wv.evaluateJavascript(code, null)
-                    } else {
-                        wv.loadUrl("javascript:$code")
-                    }
-                } catch (e: Throwable) {
-                    p.error = e.message ?: e.javaClass.simpleName
-                    p.latch.countDown()
-                }
+        try {
+            if (!dispatch(code, null)) {
+                throw RuntimeException("JS dispatch timeout: $handler")
             }
-            posted.countDown()
-        }
-        if (!posted.await(15, TimeUnit.SECONDS)) {
+            if (!p.latch.await(timeoutMs, TimeUnit.MILLISECONDS)) {
+                throw RuntimeException("JS call timeout: $handler")
+            }
+            p.error?.let { throw RuntimeException("JS error($handler): $it") }
+            return p.result ?: ""
+        } finally {
             pending.remove(id)
-            throw RuntimeException("JS dispatch timeout: $handler")
         }
-        if (!p.latch.await(timeoutMs, TimeUnit.MILLISECONDS)) {
-            pending.remove(id)
-            throw RuntimeException("JS call timeout: $handler")
-        }
-        p.error?.let { throw RuntimeException("JS error($handler): $it") }
-        return p.result ?: ""
+    }
+
+    /** WebView 能力探测，不走 __invoke handler。 */
+    fun probeJson(): String {
+        val script = """
+            (function () {
+              function can(src) { try { new Function('return ' + src); return true; } catch (e) { return false; } }
+              return JSON.stringify({
+                wasm: typeof WebAssembly !== 'undefined' && typeof WebAssembly.compile === 'function' && typeof WebAssembly.instantiate === 'function',
+                wasmCompile: typeof WebAssembly !== 'undefined' && typeof WebAssembly.compile === 'function',
+                textEncoder: typeof TextEncoder !== 'undefined',
+                textDecoder: typeof TextDecoder !== 'undefined',
+                promise: typeof Promise !== 'undefined',
+                asyncAwait: can('(async function(){})'),
+                arrowFunction: can('(()=>1)'),
+                objectAssign: typeof Object.assign === 'function',
+                ua: navigator.userAgent
+              });
+            })();
+        """.trimIndent()
+        return evaluate(script)
     }
 
     /** 直接执行诊断脚本，不走 __invoke handler */
@@ -264,25 +409,11 @@ object JsRuntime {
         ensureInit()
         val result = arrayOf<String?>(null)
         val done = CountDownLatch(1)
-        val posted = CountDownLatch(1)
-        mainHandler.post {
-            val wv = webView
-            if (wv == null) {
-                done.countDown()
-            } else {
-                try {
-                    wv.evaluateJavascript(script) { value ->
-                        result[0] = value
-                        done.countDown()
-                    }
-                } catch (e: Throwable) {
-                    result[0] = "error: ${e.message ?: e.javaClass.simpleName}"
-                    done.countDown()
-                }
-            }
-            posted.countDown()
+        val dispatched = dispatch(script) { value ->
+            result[0] = value
+            done.countDown()
         }
-        if (!posted.await(10, TimeUnit.SECONDS)) throw RuntimeException("JS eval dispatch timeout")
+        if (!dispatched) throw RuntimeException("JS eval dispatch timeout")
         if (!done.await(timeoutMs, TimeUnit.MILLISECONDS)) throw RuntimeException("JS eval timeout")
         return result[0] ?: ""
     }

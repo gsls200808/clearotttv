@@ -11,6 +11,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
+import org.json.JSONObject
 
 /** 电视端排障信息：JS/WASM、DNS、TLS 对照、WebSocket、广电云 API、设备与版本 */
 object Diagnostics {
@@ -19,21 +20,101 @@ object Diagnostics {
     private const val ALIYUN_HOST = "1812501212048408.cn-hangzhou.fc.aliyuncs.com"
     private const val UA = "Mozilla/5.0 (Linux; Android 5.1.1) AppleWebKit/537.36 Chrome/39.0.0.0 Safari/537.36"
 
+    data class WebViewCheck(
+        val ok: Boolean,
+        val needsInstall: Boolean,
+        val report: String,
+        val json: String,
+    )
+
     @Volatile
     var lastReport: String = "尚未生成诊断信息"
         private set
 
-    fun fullDiagnosis(context: Context): String {
-        val js = try {
-            JsRuntime.evaluate(
-                "JSON.stringify({wasm: typeof WebAssembly !== 'undefined' && typeof WebAssembly.compile === 'function'," +
-                    "textEncoder: typeof TextEncoder !== 'undefined', ua: navigator.userAgent})",
-            )
+    @Volatile
+    var lastWebViewCheck: WebViewCheck? = null
+        private set
+
+    /** 单独的 WebView 诊断项：检查 WebAssembly 与 providers 依赖的现代 JS 能力。 */
+    fun webViewDiagnosis(context: Context): WebViewCheck {
+        val raw = try {
+            JsRuntime.probeJson()
         } catch (e: Exception) {
             "获取失败：${e.message}"
         }
+        val json = unquoteJsonString(raw)
+        val obj = try {
+            JSONObject(json)
+        } catch (e: Exception) {
+            JSONObject()
+        }
+        val wasm = obj.optBoolean("wasm", false)
+        val wasmCompile = obj.optBoolean("wasmCompile", false)
+        val textEncoder = obj.optBoolean("textEncoder", false)
+        val textDecoder = obj.optBoolean("textDecoder", false)
+        val promise = obj.optBoolean("promise", false)
+        val asyncAwait = obj.optBoolean("asyncAwait", false)
+        val arrowFunction = obj.optBoolean("arrowFunction", false)
+        val objectAssign = obj.optBoolean("objectAssign", false)
+        val ua = obj.optString("ua", "").ifEmpty { "未知" }
+        val ok = wasm && wasmCompile && textEncoder && textDecoder && promise && asyncAwait && arrowFunction && objectAssign
+        val needsInstall = !ok
+        val x5 = X5Runtime.status()
+        val reasons = ArrayList<String>()
+        if (!wasm || !wasmCompile) reasons.add("WebAssembly 不可用")
+        if (!textEncoder || !textDecoder) reasons.add("TextEncoder/TextDecoder 不可用")
+        if (!promise) reasons.add("Promise 不可用")
+        if (!asyncAwait) reasons.add("async/await 不支持")
+        if (!arrowFunction) reasons.add("箭头函数不支持")
+        if (!objectAssign) reasons.add("Object.assign 不可用")
+        if (raw.startsWith("获取失败")) reasons.add(raw)
+
         val report = buildString {
-            append("【WebAssembly / JS】\n").append(js).append("\n\n")
+            append("【WebView 诊断】\n")
+            append("当前运行时：").append(JsRuntime.engineName()).append('\n')
+            append("JS 初始化错误：").append(JsRuntime.lastInitError() ?: "无").append('\n')
+            append("X5 状态：").append(x5.message).append('\n')
+            append("X5 内核版本：").append(if (x5.version > 0) x5.version.toString() else "未加载").append('\n')
+            append("WebAssembly：").append(yesNo(wasm && wasmCompile)).append('\n')
+            append("TextEncoder/TextDecoder：").append(yesNo(textEncoder && textDecoder)).append('\n')
+            append("Promise：").append(yesNo(promise)).append('\n')
+            append("async/await：").append(yesNo(asyncAwait)).append('\n')
+            append("箭头函数：").append(yesNo(arrowFunction)).append('\n')
+            append("Object.assign：").append(yesNo(objectAssign)).append('\n')
+            append("UA：").append(ua).append('\n')
+            if (ok) {
+                append("结论：满足 WebAssembly 运行条件，央视网/央视频/咪咕可继续使用。")
+            } else {
+                append("结论：不满足 WebAssembly 运行条件（")
+                append(reasons.joinToString("、").ifEmpty { "未知原因" })
+                append("）。\n可点击“安装 X5 内核”，安装后重启应用生效。")
+            }
+        }
+        val result = WebViewCheck(
+            ok = ok,
+            needsInstall = needsInstall,
+            report = report,
+            json = JSONObject()
+                .put("ok", ok)
+                .put("needsInstall", needsInstall)
+                .put("runtime", JsRuntime.engineName())
+                .put("x5Active", x5.active)
+                .put("x5Message", x5.message)
+                .put("wasm", wasm && wasmCompile)
+                .put("textEncoder", textEncoder && textDecoder)
+                .put("asyncAwait", asyncAwait)
+                .put("arrowFunction", arrowFunction)
+                .put("ua", ua)
+                .toString(),
+        )
+        lastWebViewCheck = result
+        return result
+    }
+
+    fun fullDiagnosis(context: Context): String {
+        val webViewCheck = webViewDiagnosis(context)
+        val report = buildString {
+            append(webViewCheck.report).append("\n\n")
 
             append("【DNS 解析】\n")
             append(WATCH_HOST).append("：\n").append(dnsInfo(WATCH_HOST)).append('\n')
@@ -128,6 +209,18 @@ object Diagnostics {
         return buildString {
             append("版本：").append(info.versionName).append(" (").append(code).append(")\n")
             append("包名：").append(context.packageName)
+        }
+    }
+
+    private fun yesNo(value: Boolean): String = if (value) "是" else "否"
+
+    private fun unquoteJsonString(raw: String): String {
+        val text = raw.trim()
+        if (text.length < 2 || !text.startsWith("\"") || !text.endsWith("\"")) return text
+        return try {
+            JSONObject("{\"value\":$text}").getString("value")
+        } catch (e: Exception) {
+            text.trim('"')
         }
     }
 

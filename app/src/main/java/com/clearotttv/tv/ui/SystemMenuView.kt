@@ -1,10 +1,15 @@
 package com.clearotttv.tv.ui
 
+import android.app.AlarmManager
+import android.app.Dialog
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
@@ -13,6 +18,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.BaseAdapter
+import android.widget.Button
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
@@ -20,6 +26,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.clearotttv.tv.api.ApiForegroundService
 import com.clearotttv.tv.provider.Diagnostics
+import com.clearotttv.tv.provider.X5Runtime
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -29,7 +36,7 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
 
     var onClose: (() -> Unit)? = null
 
-    private val items = arrayOf("诊断功能", "系统信息", "软件版本信息", "关闭菜单")
+    private val items = arrayOf("诊断功能", "WebView 诊断", "系统信息", "软件版本信息", "关闭菜单")
     private var selectedItem = 0
     private val handler = Handler(Looper.getMainLooper())
     private val detailView = TextView(context).apply {
@@ -97,9 +104,10 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
             setOnItemClickListener { _, _, position, _ ->
                 when (position) {
                     0 -> runDiagnosis()
-                    1 -> showInfo(Diagnostics.systemInfo(context))
-                    2 -> showInfo(Diagnostics.appInfo(context))
-                    3 -> onClose?.invoke()
+                    1 -> runWebViewDiagnosis()
+                    2 -> showInfo(Diagnostics.systemInfo(context))
+                    3 -> showInfo(Diagnostics.appInfo(context))
+                    4 -> onClose?.invoke()
                 }
             }
         }
@@ -148,6 +156,136 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
                 }
             }
         }.apply { isDaemon = true }.start()
+    }
+
+    private fun runWebViewDiagnosis() {
+        qrView.visibility = GONE
+        detailView.text = "WebView 检测中..."
+        Thread {
+            val result = try {
+                Diagnostics.webViewDiagnosis(context)
+            } catch (e: Exception) {
+                Diagnostics.WebViewCheck(
+                    ok = false,
+                    needsInstall = true,
+                    report = "WebView 检测失败：${e.message}",
+                    json = "{}",
+                )
+            }
+            handler.post {
+                detailView.text = result.report
+                showWebViewDialog(result)
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    private fun showWebViewDialog(check: Diagnostics.WebViewCheck) {
+        val dialog = Dialog(context)
+        var restartReady = false
+
+        val title = TextView(context).apply {
+            text = "WebView 诊断"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+            setTextColor(Color.WHITE)
+            setPadding(0, 0, 0, dp(10))
+        }
+        val message = TextView(context).apply {
+            text = check.report
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(0xFFE5E7EB.toInt())
+            setPadding(0, 0, 0, dp(10))
+        }
+        val statusText = TextView(context).apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(0xFF93C5FD.toInt())
+            visibility = if (check.needsInstall) VISIBLE else GONE
+            text = if (check.needsInstall) "点击“安装 X5 内核”后按提示操作" else ""
+        }
+        val installButton = Button(context).apply {
+            text = "安装 X5 内核"
+            isFocusable = true
+            visibility = if (check.needsInstall) VISIBLE else GONE
+            setOnClickListener {
+                isEnabled = false
+                text = "正在启动安装..."
+                X5Runtime.install(context)
+            }
+        }
+        val closeButton = Button(context).apply {
+            text = "关闭"
+            isFocusable = true
+            setOnClickListener { dialog.dismiss() }
+        }
+        val actions = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.END
+            addView(installButton, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(closeButton, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                leftMargin = dp(8)
+            })
+        }
+        val root = LinearLayout(context).apply {
+            orientation = VERTICAL
+            setBackgroundColor(0xFF111827.toInt())
+            setPadding(dp(20), dp(18), dp(20), dp(16))
+            addView(title, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(message, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(statusText, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(actions, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            })
+        }
+
+        val listener = object : X5Runtime.Listener {
+            override fun onStatus(status: X5Runtime.Status) {
+                handler.post {
+                    if (!dialog.isShowing) return@post
+                    statusText.visibility = VISIBLE
+                    statusText.text = status.message
+                    if (status.active && status.initialized) {
+                        restartReady = true
+                        installButton.isEnabled = true
+                        installButton.text = "重启应用生效"
+                        installButton.setOnClickListener { restartApp() }
+                    } else if (status.downloading) {
+                        installButton.isEnabled = false
+                        installButton.text = "安装中 ${status.progress}%"
+                    } else if (status.message.contains("失败")) {
+                        installButton.isEnabled = true
+                        installButton.text = "重试安装"
+                    } else {
+                        installButton.isEnabled = true
+                        installButton.text = "安装 X5 内核"
+                    }
+                }
+            }
+        }
+
+        dialog.setContentView(root)
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.setOnDismissListener { X5Runtime.removeListener(listener) }
+        dialog.window?.setLayout(
+            minOf(dp(760), resources.displayMetrics.widthPixels * 3 / 5),
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
+        dialog.show()
+        X5Runtime.addListener(listener)
+        if (!restartReady && check.needsInstall) installButton.requestFocus() else closeButton.requestFocus()
+    }
+
+    private fun restartApp() {
+        val launchIntent = context.packageManager.getLaunchIntentForPackage(context.packageName) ?: return
+        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        val flags = if (Build.VERSION.SDK_INT >= 23) {
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        } else {
+            PendingIntent.FLAG_UPDATE_CURRENT
+        }
+        val pending = PendingIntent.getActivity(context.applicationContext, 0, launchIntent, flags)
+        val alarm = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+        alarm?.set(AlarmManager.RTC, System.currentTimeMillis() + 500, pending)
+        if (context is android.app.Activity) context.finish()
+        Runtime.getRuntime().exit(0)
     }
 
     private fun qrBitmap(text: String, size: Int): Bitmap? = try {
