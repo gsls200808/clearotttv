@@ -29,6 +29,7 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
     private val currentChannels = ArrayList<ChannelCatalog.MergedChannel>()
     private val rememberSource = HashMap<String, Int>()
     private val groupTabs: LinearLayout
+    private val tabScroll: HorizontalScrollView
     private val listView: ListView
     private val adapter: ChannelAdapter
     private var currentGroupIndex = 0
@@ -36,6 +37,7 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
     private var currentChannel: ChannelCatalog.MergedChannel? = null
     private var currentSourceIndex = 0
     private var playingKey: String? = null
+    private var suppressSelectionPlay = false
 
     init {
         orientation = VERTICAL
@@ -49,8 +51,10 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val tabScroll = HorizontalScrollView(context).apply {
+        tabScroll = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
+            isFocusable = false
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
             addView(groupTabs)
         }
         addView(
@@ -65,6 +69,7 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
         })
 
         listView = ListView(context).apply {
+            id = View.generateViewId()
             setDivider(null)
             selector = ColorDrawable(Color.TRANSPARENT)
             clipToPadding = false
@@ -73,6 +78,7 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
             isFocusableInTouchMode = true
             setOnItemSelectedListener(object : android.widget.AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    if (suppressSelectionPlay) return
                     if (position < 0 || position >= currentChannels.size) return
                     if (position == selectedPosition && playingKey == key(currentChannels[position])) return
                     selectAndPlay(position)
@@ -97,33 +103,77 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
 
     fun start() {
         if (currentChannels.isNotEmpty()) {
-            listView.setSelection(0)
+            setSelectionSilently(0)
             selectAndPlay(0)
         }
     }
 
-    fun focusList() {
-        listView.requestFocus()
-        if (selectedPosition in currentChannels.indices) listView.setSelection(selectedPosition)
+    /** 换台；delta 可跨分组，长按翻页时一次跳过多条 */
+    fun stepChannel(delta: Int) {
+        if (groups.isEmpty() || currentChannels.isEmpty() || delta == 0) return
+        var remaining = delta
+        var guard = 0
+        while (remaining != 0 && guard++ < 64) {
+            val idx = selectedPosition + remaining
+            if (idx in currentChannels.indices) {
+                setSelectionSilently(idx)
+                selectAndPlay(idx)
+                return
+            }
+            val forward = remaining > 0
+            val overshoot = if (forward) idx - currentChannels.size else idx + 1
+            val nextGroup = ((currentGroupIndex + if (forward) 1 else -1) % groups.size + groups.size) % groups.size
+            loadGroup(nextGroup, false)
+            if (currentChannels.isEmpty()) return
+            val pos = (if (forward) 0 else currentChannels.size - 1).coerceIn(0, currentChannels.size - 1)
+            setSelectionSilently(pos)
+            selectedPosition = pos
+            remaining = overshoot
+        }
+        selectAndPlay(selectedPosition)
     }
 
-    fun stepChannel(delta: Int) {
+    fun focusList() {
+        listView.requestFocus()
+        if (selectedPosition in currentChannels.indices) setSelectionSilently(selectedPosition)
+    }
+
+    fun focusTab(index: Int = currentGroupIndex) {
+        if (index !in groups.indices) return
+        val tab = groupTabs.getChildAt(index) ?: return
+        tab.requestFocus()
+        scrollTabIntoView(index)
+        updateTabStyles()
+    }
+
+    /** 分组标签获得焦点时左右切换分组（滚动容器可能消费方向键，这里显式移动焦点） */
+    fun stepTab(delta: Int) {
         if (groups.isEmpty()) return
-        var idx = selectedPosition + delta
-        if (idx in currentChannels.indices) {
-            selectAndPlay(idx)
-            return
+        val next = ((currentGroupIndex + delta) % groups.size + groups.size) % groups.size
+        focusTab(next)
+    }
+
+    fun tabHasFocus(): Boolean {
+        for (i in 0 until groupTabs.childCount) {
+            if (groupTabs.getChildAt(i).isFocused) return true
         }
-        if (groups.size <= 1) {
-            idx = ((idx % currentChannels.size) + currentChannels.size) % currentChannels.size
-            selectAndPlay(idx)
-            return
-        }
-        val nextGroup = ((currentGroupIndex + if (delta > 0) 1 else -1) % groups.size + groups.size) % groups.size
-        loadGroup(nextGroup, false)
-        val pos = if (delta > 0) 0 else currentChannels.size - 1
-        listView.setSelection(pos)
-        selectAndPlay(pos)
+        return false
+    }
+
+    fun listHasFocus(): Boolean = listView.isFocused
+
+    fun isAtFirstChannel(): Boolean = selectedPosition <= 0
+
+    private fun setSelectionSilently(position: Int) {
+        suppressSelectionPlay = true
+        listView.setSelection(position)
+        suppressSelectionPlay = false
+    }
+
+    private fun scrollTabIntoView(index: Int) {
+        val tab = groupTabs.getChildAt(index) ?: return
+        val target = tab.left - tabScroll.width / 2 + tab.width / 2
+        tabScroll.scrollTo(target.coerceAtLeast(0), 0)
     }
 
     /** 左右切换当前频道来源；返回切换后的频道与来源序号 */
@@ -145,15 +195,34 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
         if (groups.isEmpty()) return
         for ((index, pair) in groups.withIndex()) {
             val tv = TextView(context).apply {
+                id = View.generateViewId()
                 text = pair.first
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
                 setPadding(dp(12), dp(6), dp(12), dp(6))
                 isClickable = true
-                setOnClickListener { loadGroup(index, true) }
+                isFocusable = true
+                setOnClickListener {
+                    loadGroup(index, true)
+                    focusList()
+                }
+                setOnFocusChangeListener { _, hasFocus ->
+                    if (hasFocus && currentGroupIndex != index) {
+                        loadGroup(index, false)
+                        scrollTabIntoView(index)
+                    }
+                    updateTabStyles()
+                }
             }
             val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             lp.marginEnd = dp(6)
             groupTabs.addView(tv, lp)
+        }
+        for (i in groups.indices) {
+            val tab = groupTabs.getChildAt(i)
+            val count = groups.size
+            tab.nextFocusLeftId = groupTabs.getChildAt((i - 1 + count) % count).id
+            tab.nextFocusRightId = groupTabs.getChildAt((i + 1) % count).id
+            tab.nextFocusDownId = listView.id
         }
         updateTabStyles()
     }
@@ -162,8 +231,17 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
         for (i in 0 until groupTabs.childCount) {
             val tv = groupTabs.getChildAt(i) as? TextView ?: continue
             val selected = i == currentGroupIndex
-            tv.setTextColor(if (selected) Color.WHITE else 0xCCFFFFFF.toInt())
-            tv.background = roundBg(if (selected) 0xFF2563EB.toInt() else 0x22FFFFFF, 14)
+            val focused = tv.isFocused
+            tv.setTextColor(if (selected || focused) Color.WHITE else 0xCCFFFFFF.toInt())
+            tv.background = roundBg(
+                when {
+                    selected && focused -> 0xFF1D4ED8.toInt()
+                    selected -> 0xFF2563EB.toInt()
+                    focused -> 0x66FFFFFF.toInt()
+                    else -> 0x22FFFFFF.toInt()
+                },
+                14,
+            )
         }
     }
 
@@ -175,7 +253,7 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
         selectedPosition = 0
         adapter.notifyDataSetChanged()
         updateTabStyles()
-        listView.setSelection(0)
+        setSelectionSilently(0)
         if (playFirst && currentChannels.isNotEmpty()) {
             val ch = currentChannels[0]
             if (playingKey != key(ch)) selectAndPlay(0) else adapter.notifyDataSetChanged()

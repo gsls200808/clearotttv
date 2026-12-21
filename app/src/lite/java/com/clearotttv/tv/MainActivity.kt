@@ -13,6 +13,7 @@ import android.widget.VideoView
 import com.clearotttv.tv.api.ApiForegroundService
 import com.clearotttv.tv.provider.ChannelCatalog
 import com.clearotttv.tv.ui.ChannelOverlayView
+import com.clearotttv.tv.ui.RemoteKeyDispatcher
 import java.net.URLEncoder
 import kotlin.math.abs
 
@@ -24,6 +25,7 @@ class MainActivity : Activity() {
     private lateinit var videoView: VideoView
     private lateinit var root: FrameLayout
     private lateinit var overlay: ChannelOverlayView
+    private lateinit var remoteKeys: RemoteKeyDispatcher
     private var downInOverlay = false
     private var overlayVisibleAtDown = false
     private var downX = 0f
@@ -47,6 +49,12 @@ class MainActivity : Activity() {
         root.addView(overlay, FrameLayout.LayoutParams(dp(400), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START))
         overlay.onPlay = { channel, sourceIndex -> playEntry(channel.sources[sourceIndex]) }
         overlay.onItemClicked = { hideOverlay() }
+        remoteKeys = RemoteKeyDispatcher(
+            overlay = overlay,
+            onSourceSwitch = { delta -> changeSource(delta) },
+            onToggleOverlay = { toggleOverlay() },
+            onHideOverlay = { hideOverlay() },
+        )
 
         overlay.start()
         showOverlay()
@@ -79,50 +87,8 @@ class MainActivity : Activity() {
         return super.dispatchTouchEvent(ev)
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN) {
-            when (event.keyCode) {
-                KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    changeSource(-1)
-                    return true
-                }
-                KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    changeSource(1)
-                    return true
-                }
-                KeyEvent.KEYCODE_DPAD_CENTER,
-                KeyEvent.KEYCODE_ENTER,
-                KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                    toggleOverlay()
-                    return true
-                }
-                KeyEvent.KEYCODE_MENU,
-                KeyEvent.KEYCODE_INFO -> {
-                    toggleOverlay()
-                    return true
-                }
-                KeyEvent.KEYCODE_DPAD_UP -> {
-                    if (overlay.visibility != View.VISIBLE) {
-                        overlay.stepChannel(-1)
-                        return true
-                    }
-                }
-                KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    if (overlay.visibility != View.VISIBLE) {
-                        overlay.stepChannel(1)
-                        return true
-                    }
-                }
-                KeyEvent.KEYCODE_BACK -> {
-                    if (overlay.visibility == View.VISIBLE) {
-                        hideOverlay()
-                        return true
-                    }
-                }
-            }
-        }
-        return super.dispatchKeyEvent(event)
-    }
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        remoteKeys.dispatch(event) { super.dispatchKeyEvent(it) }
 
     private fun toggleOverlay() {
         if (overlay.visibility == View.VISIBLE) hideOverlay() else showOverlay()
@@ -134,6 +100,7 @@ class MainActivity : Activity() {
     }
 
     private fun hideOverlay() {
+        remoteKeys.cancelLongPress()
         overlay.visibility = View.GONE
     }
 
@@ -162,6 +129,7 @@ class MainActivity : Activity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
 
     override fun onDestroy() {
+        remoteKeys.cancelLongPress()
         videoView.stopPlayback()
         super.onDestroy()
     }
