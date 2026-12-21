@@ -6,6 +6,8 @@ import android.widget.ListView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.clearotttv.tv.api.ApiForegroundService
@@ -27,6 +29,15 @@ class MainActivity : AppCompatActivity() {
         ApiForegroundService.start(this)
 
         player = ExoPlayer.Builder(this).build()
+        player.addListener(object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                if (error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
+                    player.seekToDefaultPosition()
+                    player.prepare()
+                    player.playWhenReady = true
+                }
+            }
+        })
         findViewById<PlayerView>(R.id.player_view).player = player
 
         val channels = ChannelCatalog.orderedEntries()

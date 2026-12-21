@@ -219,7 +219,18 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
             .replace("\r", " ")
         val body = """{"statusCode":$statusCode,"message":"$escaped"}"""
         val status = object : Response.IStatus {
-            override fun getDescription(): String = "Status $statusCode"
+            override fun getDescription(): String = when (statusCode) {
+                400 -> "400 Bad Request"
+                401 -> "401 Unauthorized"
+                403 -> "403 Forbidden"
+                404 -> "404 Not Found"
+                405 -> "405 Method Not Allowed"
+                429 -> "429 Too Many Requests"
+                500 -> "500 Internal Server Error"
+                502 -> "502 Bad Gateway"
+                503 -> "503 Service Unavailable"
+                else -> "$statusCode Error"
+            }
             override fun getRequestStatus(): Int = statusCode
         }
         val res = newFixedLengthResponse(
@@ -233,7 +244,7 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
 
     companion object {
         private val STATUS_FOUND: Response.IStatus = object : Response.IStatus {
-            override fun getDescription(): String = "Found"
+            override fun getDescription(): String = "302 Found"
             override fun getRequestStatus(): Int = 302
         }
     }

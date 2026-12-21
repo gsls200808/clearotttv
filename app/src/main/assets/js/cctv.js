@@ -403,6 +403,31 @@
     if (buf.length < 188 || buf[0] !== 0x47) return buf;
     var pid = findVideoPid(buf);
     var groups = collectVideoPes(buf, pid);
+    // UPDATEPLAYER 会按 MemoryExtend 分配/调整缓冲区，逐 NAL 调用代价很高；
+    // 先求出本分片最大 NAL 所需容量，每个分片只调用一次。
+    var maxSlack = 2048;
+    for (var pi = 0; pi < groups.length; pi++) {
+      var pPes = groups[pi];
+      var pParts = [];
+      for (var pj = 0; pj < pPes.slots.length; pj++) {
+        var ps = pPes.slots[pj];
+        if (ps.payloadLen > 0) pParts.push(src.subarray(ps.payloadOff, ps.payloadOff + ps.payloadLen));
+      }
+      var pFull = window.__concatBytes(pParts);
+      if (pFull.length < 9 || pFull[0] !== 0 || pFull[1] !== 0 || pFull[2] !== 1) continue;
+      var pHdrLen = 9 + pFull[8];
+      if (pHdrLen >= pFull.length) continue;
+      var pSpans = splitNals(pFull.subarray(pHdrLen));
+      for (var pk = 0; pk < pSpans.length; pk++) {
+        var pLen = pSpans[pk].end - pSpans[pk].start;
+        if (pLen >= 4) {
+          var pSlack = Math.max(2048, Math.ceil(pLen / 2) + 64);
+          if (pSlack > maxSlack) maxSlack = pSlack;
+        }
+      }
+    }
+    JA.MemoryExtend = maxSlack;
+    JA.moduleActive(inst, TAG, JA.UPDATEPLAYER);
     for (var gi = 0; gi < groups.length; gi++) {
       var pes = groups[gi];
       var parts = [];
@@ -424,12 +449,10 @@
         pieces.push(es.subarray(sp.scStart, sp.start));
         var nal = es.subarray(sp.start, sp.end);
         if (!nal.length) continue;
-        var slack = Math.max(2048, Math.ceil(nal.length / 2) + 64);
-        JA.MemoryExtend = slack;
-        JA.moduleActive(inst, TAG, JA.UPDATEPLAYER);
         if (nal.length >= 4) {
           var res = JA.moduleDecData(inst, TAG, new Uint8Array(nal), JA.LIVEVIDEO);
           if (!res || !res.length) {
+            var slack = Math.max(2048, Math.ceil(nal.length / 2) + 64);
             JA.MemoryExtend = Math.max(slack * 2, nal.length * 2 + 2048);
             JA.moduleActive(inst, TAG, JA.UPDATEPLAYER);
             res = JA.moduleDecData(inst, TAG, new Uint8Array(nal), JA.LIVEVIDEO);

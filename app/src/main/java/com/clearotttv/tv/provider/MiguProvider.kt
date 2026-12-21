@@ -220,9 +220,11 @@ class MiguProvider : TvProvider {
         val res = HttpUtil.get(FACTOR_URL, COMMON_HEADERS, 10000)
         if (res.status !in 200..299) throw RuntimeException("factor http ${res.status}")
         val raw = res.text()
+        var jsErr: String? = null
         val decrypted = try {
             JsRuntime.call("migu_gateway_decrypt", JSONArray(listOf(raw)).toString())
         } catch (e: Exception) {
+            jsErr = e.message ?: e.javaClass.simpleName
             raw
         }
         val json = try {
@@ -231,7 +233,10 @@ class MiguProvider : TvProvider {
             try {
                 JSONObject(raw)
             } catch (e2: Exception) {
-                throw RuntimeException("factor decrypt failed")
+                throw RuntimeException(
+                    "factor decrypt failed: js=${jsErr ?: "none"} rawLen=${raw.length} " +
+                        "rawHead=${raw.take(24)} decHead=${decrypted.take(80)}",
+                )
             }
         }
         val body = json.optJSONObject("body")

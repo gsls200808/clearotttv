@@ -69,7 +69,27 @@ object JsRuntime {
                     @Suppress("DEPRECATION")
                     settings.allowUniversalAccessFromFileURLs = true
                     wv.setBackgroundColor(0)
-                    wv.webViewClient = WebViewClient()
+                    wv.webViewClient = object : WebViewClient() {
+                        override fun onReceivedError(
+                            view: WebView?,
+                            errorCode: Int,
+                            description: String?,
+                            failingUrl: String?,
+                        ) {
+                            android.util.Log.e("JsRuntime", "webview error $errorCode $description @ $failingUrl")
+                        }
+                    }
+                    wv.webChromeClient = object : android.webkit.WebChromeClient() {
+                        override fun onConsoleMessage(msg: android.webkit.ConsoleMessage?): Boolean {
+                            if (msg != null) {
+                                android.util.Log.w(
+                                    "JsRuntime",
+                                    "console ${msg.messageLevel()} ${msg.message()} @${msg.sourceId()}:${msg.lineNumber()}",
+                                )
+                            }
+                            return true
+                        }
+                    }
                     wv.addJavascriptInterface(Bridge(), "AndroidBridge")
                     webView = wv
                     wv.loadUrl(ASSET_PAGE)
