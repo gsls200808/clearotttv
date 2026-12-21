@@ -1,4 +1,4 @@
-﻿package com.clearotttv.tv
+package com.clearotttv.tv
 
 import android.os.Bundle
 import android.widget.ArrayAdapter

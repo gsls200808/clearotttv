@@ -1,4 +1,4 @@
-﻿package com.clearotttv.tv.provider
+package com.clearotttv.tv.provider
 
 import okhttp3.Dns
 import okhttp3.OkHttpClient

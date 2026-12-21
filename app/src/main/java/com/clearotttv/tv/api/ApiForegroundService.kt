@@ -1,4 +1,4 @@
-﻿package com.clearotttv.tv.api
+package com.clearotttv.tv.api
 
 import android.app.Notification
 import android.app.NotificationChannel

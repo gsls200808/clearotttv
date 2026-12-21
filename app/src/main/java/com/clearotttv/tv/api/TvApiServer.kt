@@ -1,4 +1,4 @@
-﻿package com.clearotttv.tv.api
+package com.clearotttv.tv.api
 
 import com.clearotttv.tv.provider.HndjForbiddenException
 import com.clearotttv.tv.provider.HndjProvider
