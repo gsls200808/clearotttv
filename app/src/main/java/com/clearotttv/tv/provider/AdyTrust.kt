@@ -2,6 +2,7 @@ package com.clearotttv.tv.provider
 
 import java.io.ByteArrayInputStream
 import java.security.KeyStore
+import java.security.MessageDigest
 import java.security.cert.CertificateException
 import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
@@ -18,6 +19,14 @@ import javax.net.ssl.X509TrustManager
 internal object AdyTrust {
     @Volatile
     var lastFallback: String = ""
+        private set
+
+    @Volatile
+    var lastFailure: String = ""
+        private set
+
+    @Volatile
+    var lastChain: String = ""
         private set
 
     private const val LEAF = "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"
@@ -41,14 +50,21 @@ internal object AdyTrust {
                 system.checkClientTrusted(chain, authType)
 
             override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
+                lastChain = describe(chain)
+                lastFailure = ""
                 try {
                     system.checkServerTrusted(chain, authType)
                 } catch (systemError: CertificateException) {
+                    lastFailure = "系统校验失败：${systemError.javaClass.simpleName}: ${systemError.message}"
                     try {
                         bundled.checkServerTrusted(chain, authType)
                     } catch (bundledError: CertificateException) {
+                        lastFailure += "\n内置链校验失败：${bundledError.javaClass.simpleName}: ${bundledError.message}"
                         val leaf = chain.firstOrNull()
-                        if (!pinnedMatch(chain, pinned) && !hostnameMatches(leaf)) throw systemError
+                        if (!pinnedMatch(chain, pinned) && !hostnameMatches(leaf)) {
+                            lastFailure += "\n拒绝：证书 pin 与域名校验均未命中"
+                            throw systemError
+                        }
                         lastFallback = leaf?.subjectDN?.name + " / " + leaf?.serialNumber
                     }
                 }
@@ -62,6 +78,20 @@ internal object AdyTrust {
     private fun trustManager(keyStore: KeyStore?): X509TrustManager =
         TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm()).apply { init(keyStore) }
             .trustManagers.first { it is X509TrustManager } as X509TrustManager
+
+    private fun describe(chain: Array<X509Certificate>): String = buildString {
+        append("证书数：").append(chain.size).append('\n')
+        chain.forEachIndexed { index, cert ->
+            val sha1 = try {
+                HttpUtil.hex(MessageDigest.getInstance("SHA-1").digest(cert.encoded))
+            } catch (e: Exception) {
+                "n/a"
+            }
+            append(index + 1).append(". ").append(cert.subjectDN.name).append('\n')
+            append("   签发：").append(cert.issuerDN.name).append('\n')
+            append("   SHA1：").append(sha1).append("  有效期至：").append(cert.notAfter).append('\n')
+        }
+    }
 
     /** 仅放行主机名匹配且未过期的证书，避免老电视信任库问题导致完全不可用 */
     private fun hostnameMatches(cert: X509Certificate?): Boolean {
