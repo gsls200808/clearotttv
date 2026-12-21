@@ -21,7 +21,7 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
         val params = session.parameters
         return try {
             when (uri) {
-                "/api/hndj/video" -> {
+                "/api/hndj/video", "/api/hndj/video.m3u8" -> {
                     val base = "http://" + (session.headers["host"] ?: "127.0.0.1:$listeningPort")
                     val text = hndj.getPlaylist(
                         base,

@@ -4,6 +4,8 @@ import android.os.Bundle
 import android.widget.ArrayAdapter
 import android.widget.ListView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.clearotttv.tv.api.ApiForegroundService
@@ -35,8 +37,13 @@ class MainActivity : AppCompatActivity() {
             )
             setOnItemClickListener { _, _, pos, _ ->
                 val url = "http://127.0.0.1:${ApiForegroundService.PORT}" +
-                    "/api/hndj/video?vodId=${channels[pos].vodId}"
-                player.setMediaItem(androidx.media3.common.MediaItem.fromUri(url))
+                    "/api/hndj/video.m3u8?vodId=${channels[pos].vodId}"
+                // URL 无 .m3u8 后缀时 ExoPlayer 会误判为渐进流，这里显式指定 HLS 类型
+                val item = MediaItem.Builder()
+                    .setUri(url)
+                    .setMimeType(MimeTypes.APPLICATION_M3U8)
+                    .build()
+                player.setMediaItem(item)
                 player.prepare()
                 player.playWhenReady = true
             }

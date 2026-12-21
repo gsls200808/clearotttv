@@ -38,7 +38,7 @@ class MainActivity : Activity() {
             )
             setOnItemClickListener { _, _, pos, _ ->
                 val url = "http://127.0.0.1:${ApiForegroundService.PORT}" +
-                    "/api/hndj/video?vodId=${channels[pos].vodId}"
+                    "/api/hndj/video.m3u8?vodId=${channels[pos].vodId}"
                 videoView.setVideoURI(Uri.parse(url))
                 videoView.start()
             }
