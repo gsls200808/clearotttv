@@ -397,6 +397,7 @@
               fakeWin = new Proxy(realWin, {
                 get: function (t, p) {
                   if (p === 'location') return FAKE_LOC;
+                  if (p === 'origin') return FAKE_LOC.origin;
                   if (p === 'window' || p === 'self' || p === 'globalThis') return fakeWin;
                   return t[p];
                 },
