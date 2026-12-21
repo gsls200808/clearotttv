@@ -69,15 +69,23 @@ object JsRuntime {
 
     /** X5 内核安装/就绪后调用，下一次 JS 调用会重建隐藏 WebView。 */
     fun invalidate() {
+        val oldX5: X5WebView?
+        val oldSystem: SystemWebView?
         synchronized(initLock) {
             if (!initialized && systemWebView == null && x5WebView == null) return
             initialized = false
             initError = null
             readyLatch.countDown()
             readyLatch = CountDownLatch(1)
+            oldX5 = x5WebView
+            oldSystem = systemWebView
             systemWebView = null
             x5WebView = null
             engine = if (preferX5()) Engine.X5 else Engine.SYSTEM
+        }
+        mainHandler.post {
+            try { oldX5?.destroy() } catch (_: Throwable) {}
+            try { oldSystem?.destroy() } catch (_: Throwable) {}
         }
     }
 

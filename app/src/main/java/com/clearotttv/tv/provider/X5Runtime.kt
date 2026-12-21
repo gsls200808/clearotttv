@@ -6,6 +6,7 @@ import android.os.Looper
 import android.util.Log
 import com.tencent.smtt.export.external.TbsCoreSettings
 import com.tencent.smtt.sdk.QbSdk
+import com.tencent.smtt.sdk.TbsDownloader
 import com.tencent.smtt.sdk.TbsListener
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -37,6 +38,9 @@ object X5Runtime {
 
     @Volatile
     private var started = false
+
+    @Volatile
+    private var resetTried = false
 
     @Volatile
     var active: Boolean = false
@@ -93,10 +97,10 @@ object X5Runtime {
             return
         }
         started = true
-        downloading = false
+        downloading = force && !active
         progress = 0
         installReady = false
-        lastMessage = "正在初始化 X5 内核..."
+        lastMessage = if (force && !active) "正在请求 X5 内核下载..." else "正在初始化 X5 内核..."
         publish()
 
         try {
@@ -120,12 +124,43 @@ object X5Runtime {
 
                 override fun onDownloadFinish(errCode: Int) {
                     downloading = false
-                    lastMessage = if (errCode == 100) {
-                        "X5 内核下载完成，正在安装"
-                    } else {
-                        "X5 内核下载失败（$errCode），请检查网络后重试"
+                    when (errCode) {
+                        100 -> {
+                            lastMessage = "X5 内核下载完成，正在安装"
+                            publish()
+                        }
+                        110, -110 -> {
+                            lastMessage = "X5 内核未开始下载（$errCode）：请确认网络可访问腾讯 TBS 服务后重试"
+                            publish()
+                        }
+                        -122 -> {
+                            if (!resetTried && !active) {
+                                resetTried = true
+                                val resetOk = runCatching {
+                                    QbSdk.reset(appContext)
+                                    true
+                                }.getOrDefault(false)
+                                if (resetOk) {
+                                    downloading = true
+                                    progress = 0
+                                    lastMessage = "X5 下载返回 -122，已重置 TBS 状态，正在重试下载..."
+                                    publish()
+                                    runCatching { TbsDownloader.startDownload(appContext, true) }
+                                        .onFailure {
+                                            Log.w(TAG, "startDownload after reset failed", it)
+                                            runCatching { TbsDownloader.startDownload(appContext) }
+                                        }
+                                    return
+                                }
+                            }
+                            lastMessage = "X5 内核下载未触发（-122）：TBS 冷却/已有任务/网络策略限制。请确认网络后重启应用再试，或稍后再试"
+                            publish()
+                        }
+                        else -> {
+                            lastMessage = "X5 内核下载失败（$errCode），请检查网络后重试"
+                            publish()
+                        }
                     }
-                    publish()
                 }
 
                 override fun onInstallFinish(errCode: Int) {
@@ -179,6 +214,22 @@ object X5Runtime {
                     publish()
                 }
             })
+
+            // 用户手动点击安装时，主动触发一次下载；仅 initX5Environment 在部分机型/状态下会返回 -122。
+            if (force && !active) {
+                downloading = true
+                progress = 0
+                lastMessage = "正在请求 X5 内核下载..."
+                publish()
+                // reset/startDownload 在同一进程通常只允许触发一次；手动安装时优先清理旧状态再下载。
+                if (!resetTried) {
+                    resetTried = true
+                    runCatching { QbSdk.reset(appContext) }
+                        .onFailure { Log.w(TAG, "QbSdk.reset failed", it) }
+                }
+                runCatching { TbsDownloader.startDownload(appContext, true) }
+                    .onFailure { Log.w(TAG, "startDownload failed", it) }
+            }
         } catch (e: Throwable) {
             Log.w(TAG, "init failed", e)
             initialized = true
