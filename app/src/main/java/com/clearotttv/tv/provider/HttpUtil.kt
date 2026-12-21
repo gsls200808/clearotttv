@@ -29,31 +29,40 @@ object HttpUtil {
     }
 
     internal val tlsFactory: SSLSocketFactory by lazy {
-        val base = SSLContext.getInstance("TLS").apply { init(null, null, null) }.socketFactory
-        object : SSLSocketFactory() {
-            private fun enableTls(s: SSLSocket): Socket {
-                val supported = s.supportedProtocols.toSet()
-                val desired = listOf("TLSv1.3", "TLSv1.2", "TLSv1.1", "TLSv1")
-                    .filter { it in supported }
-                if (desired.isNotEmpty()) s.enabledProtocols = desired.toTypedArray()
-                return s
-            }
-
-            override fun createSocket(): Socket = enableTls(base.createSocket() as SSLSocket)
-            override fun createSocket(s: Socket, host: String, port: Int, autoClose: Boolean): Socket =
-                enableTls(base.createSocket(s, host, port, autoClose) as SSLSocket)
-            override fun createSocket(host: String, port: Int): Socket =
-                enableTls(base.createSocket(host, port) as SSLSocket)
-            override fun createSocket(host: String, port: Int, localHost: java.net.InetAddress, localPort: Int): Socket =
-                enableTls(base.createSocket(host, port, localHost, localPort) as SSLSocket)
-            override fun createSocket(host: java.net.InetAddress, port: Int): Socket =
-                enableTls(base.createSocket(host, port) as SSLSocket)
-            override fun createSocket(address: java.net.InetAddress, port: Int, localAddress: java.net.InetAddress, localPort: Int): Socket =
-                enableTls(base.createSocket(address, port, localAddress, localPort) as SSLSocket)
-            override fun getDefaultCipherSuites(): Array<String> = base.defaultCipherSuites
-            override fun getSupportedCipherSuites(): Array<String> = base.supportedCipherSuites
-        }
+        wrapFactory(SSLContext.getInstance("TLS").apply { init(null, null, null) }.socketFactory)
     }
+
+    /** 仅广电云域名使用：内置 Certum 根证书，兼容老电视的过期信任库 */
+    internal val adyTlsFactory: SSLSocketFactory by lazy { wrapFactory(AdyTrust.socketFactory) }
+
+    private fun wrapFactory(base: SSLSocketFactory): SSLSocketFactory = object : SSLSocketFactory() {
+        private fun enableTls(s: SSLSocket): Socket {
+            val supported = s.supportedProtocols.toSet()
+            val desired = listOf("TLSv1.3", "TLSv1.2", "TLSv1.1", "TLSv1")
+                .filter { it in supported }
+            if (desired.isNotEmpty()) s.enabledProtocols = desired.toTypedArray()
+            return s
+        }
+
+        override fun createSocket(): Socket = enableTls(base.createSocket() as SSLSocket)
+        override fun createSocket(s: Socket, host: String, port: Int, autoClose: Boolean): Socket =
+            enableTls(base.createSocket(s, host, port, autoClose) as SSLSocket)
+        override fun createSocket(host: String, port: Int): Socket =
+            enableTls(base.createSocket(host, port) as SSLSocket)
+        override fun createSocket(host: String, port: Int, localHost: java.net.InetAddress, localPort: Int): Socket =
+            enableTls(base.createSocket(host, port, localHost, localPort) as SSLSocket)
+        override fun createSocket(host: java.net.InetAddress, port: Int): Socket =
+            enableTls(base.createSocket(host, port) as SSLSocket)
+        override fun createSocket(address: java.net.InetAddress, port: Int, localAddress: java.net.InetAddress, localPort: Int): Socket =
+            enableTls(base.createSocket(address, port, localAddress, localPort) as SSLSocket)
+        override fun getDefaultCipherSuites(): Array<String> = base.defaultCipherSuites
+        override fun getSupportedCipherSuites(): Array<String> = base.supportedCipherSuites
+    }
+
+    internal fun factoryFor(host: String): SSLSocketFactory =
+        if (host.equals("bapi.guangdianyun.tv", ignoreCase = true) ||
+            host.endsWith(".guangdianyun.tv", ignoreCase = true)
+        ) adyTlsFactory else tlsFactory
 
     fun request(
         url: String,
@@ -65,9 +74,10 @@ object HttpUtil {
     ): Response {
         var conn: HttpURLConnection? = null
         try {
-            conn = URL(url).openConnection() as HttpURLConnection
+            val target = URL(url)
+            conn = target.openConnection() as HttpURLConnection
             if (conn is HttpsURLConnection) {
-                conn.sslSocketFactory = tlsFactory
+                conn.sslSocketFactory = factoryFor(target.host)
             }
             conn.connectTimeout = timeoutMs
             conn.readTimeout = timeoutMs

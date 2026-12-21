@@ -37,7 +37,7 @@ class RawWebSocket(
             plain.connect(InetSocketAddress(host, port), 10000)
             plain.soTimeout = 10000
             // 带 host 的分层 createSocket 会写入 SNI；复用 HttpUtil 的 TLS 1.2+ 工厂
-            s = HttpUtil.tlsFactory.createSocket(plain, host, port, true) as SSLSocket
+            s = HttpUtil.factoryFor(host).createSocket(plain, host, port, true) as SSLSocket
             val strong = s.supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }
             if (strong.isNotEmpty()) s.enabledProtocols = strong.toTypedArray()
             s.startHandshake()

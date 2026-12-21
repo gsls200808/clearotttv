@@ -132,7 +132,7 @@ object Diagnostics {
         return try {
             plain.connect(InetSocketAddress(host, 443), 6000)
             plain.soTimeout = 6000
-            val ssl = HttpUtil.tlsFactory.createSocket(plain, host, 443, true) as SSLSocket
+            val ssl = HttpUtil.adyTlsFactory.createSocket(plain, host, 443, true) as SSLSocket
             try {
                 val strong = ssl.supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }
                 if (strong.isNotEmpty()) ssl.enabledProtocols = strong.toTypedArray()
