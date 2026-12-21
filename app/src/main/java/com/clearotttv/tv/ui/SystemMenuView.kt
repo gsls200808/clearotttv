@@ -77,7 +77,7 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
                         setPadding(dp(12), dp(10), dp(12), dp(10))
                     }
-                    val selected = position == selectedItem
+                    val selected = position == this@SystemMenuView.selectedItem
                     tv.text = items[position]
                     tv.setTextColor(if (selected) Color.WHITE else 0xFFE5E7EB.toInt())
                     tv.background = roundBg(if (selected) 0x663B82F6 else 0x22FFFFFF, 8)
@@ -87,8 +87,8 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
             adapter = menuAdapter
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    if (position == selectedItem) return
-                    selectedItem = position
+                    if (position == this@SystemMenuView.selectedItem) return
+                    this@SystemMenuView.selectedItem = position
                     menuAdapter.notifyDataSetChanged()
                 }
 
