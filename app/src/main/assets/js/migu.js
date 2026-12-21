@@ -47,9 +47,9 @@
     return out;
   }
 
-  function instantiateP83(mod) {
+  async function instantiateP83(mod) {
     var mem;
-    var instance = new WebAssembly.Instance(mod, {
+    var instRes = await WebAssembly.instantiate(mod, {
       env: {
         time: function (p) {
           var v = new Int32Array(mem.buffer);
@@ -81,6 +81,7 @@
         }
       }
     });
+    var instance = instRes.instance || instRes;
     var ex = instance.exports;
     mem = ex.memory;
     function readCStr(ptr) {
@@ -103,9 +104,9 @@
     };
   }
 
-  function gatewayDecrypt(mod, text) {
+  async function gatewayDecrypt(mod, text) {
     var mem;
-    var instance = new WebAssembly.Instance(mod, {
+    var instRes = await WebAssembly.instantiate(mod, {
       wbg: {
         __wbindgen_object_drop_ref: function () {},
         __wbindgen_string_new: function (p, l) {
@@ -118,6 +119,7 @@
         }
       }
     });
+    var instance = instRes.instance || instRes;
     var ex = instance.exports;
     mem = ex.memory;
     var bytes = new TextEncoder().encode(text);
@@ -134,8 +136,8 @@
     return op && ol ? new TextDecoder().decode(new Uint8Array(mem.buffer, op, ol)) : '';
   }
 
-  function mgReplay(mod, patch, params) {
-    var instance = new WebAssembly.Instance(mod, {
+  async function mgReplay(mod, patch, params) {
+    var instRes = await WebAssembly.instantiate(mod, {
       a: {
         a: function () { return 0; }, b: function () { return 0; },
         c: function () { return 0; }, d: function () { return 1; },
@@ -145,6 +147,7 @@
         k: function () { return 0; }, l: function () { return 0; }
       }
     });
+    var instance = instRes.instance || instRes;
     var ex = instance.exports;
     var mem = ex.m;
     var u8 = new Uint8Array(mem.buffer);
@@ -199,7 +202,8 @@
     var args = Array.prototype.slice.call(arguments);
     var name = args.shift();
     return getP83Module().then(function (mod) {
-      var fn = instantiateP83(mod);
+      return instantiateP83(mod);
+    }).then(function (fn) {
       return fn.apply(null, [name].concat(args));
     });
   });
