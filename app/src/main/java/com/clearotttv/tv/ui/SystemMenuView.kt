@@ -85,7 +85,7 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
                 when (position) {
                     0 -> runDiagnosis()
                     1 -> showInfo(Diagnostics.systemInfo(context))
-                    2 -> showInfo(Diagnostics.appInfo())
+                    2 -> showInfo(Diagnostics.appInfo(context))
                     3 -> onClose?.invoke()
                 }
             }

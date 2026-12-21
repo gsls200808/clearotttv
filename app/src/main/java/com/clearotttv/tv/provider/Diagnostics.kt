@@ -2,7 +2,6 @@ package com.clearotttv.tv.provider
 
 import android.content.Context
 import android.os.Build
-import com.clearotttv.tv.BuildConfig
 import java.net.Inet4Address
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
@@ -34,7 +33,7 @@ object Diagnostics {
             append("【MQTT over WebSocket】\n").append(mqttCheck()).append('\n')
             append("说明：检测对 mqttdms.aodianyun.com:8300 的 WebSocket 握手。\n\n")
             append("【系统信息】\n").append(systemInfo(context)).append("\n\n")
-            append("【软件版本】\n").append(appInfo())
+            append("【软件版本】\n").append(appInfo(context))
         }
         lastReport = report
         return report
@@ -79,11 +78,18 @@ object Diagnostics {
         }
     }
 
-    fun appInfo(): String = buildString {
-        append("版本：").append(BuildConfig.VERSION_NAME)
-            .append(" (").append(BuildConfig.VERSION_CODE).append(")\n")
-        append("包名：").append(BuildConfig.APPLICATION_ID).append('\n')
-        append("版本类型：").append(BuildConfig.FLAVOR)
+    fun appInfo(context: Context): String {
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        val code = if (Build.VERSION.SDK_INT >= 28) {
+            info.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            info.versionCode.toLong()
+        }
+        return buildString {
+            append("版本：").append(info.versionName).append(" (").append(code).append(")\n")
+            append("包名：").append(context.packageName)
+        }
     }
 
     private fun mqttCheck(): String {
