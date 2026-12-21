@@ -52,7 +52,7 @@ internal class RemoteKeyDispatcher(
     fun dispatch(event: KeyEvent, superDispatch: (KeyEvent) -> Boolean): Boolean =
         when (event.action) {
             KeyEvent.ACTION_DOWN -> onDown(event, superDispatch)
-            KeyEvent.ACTION_UP, KeyEvent.ACTION_CANCEL -> onUp(event)
+            KeyEvent.ACTION_UP -> onUp(event)
             else -> superDispatch(event)
         }
 
