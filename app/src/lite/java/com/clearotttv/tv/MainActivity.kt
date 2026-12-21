@@ -52,12 +52,13 @@ class MainActivity : Activity() {
         remoteKeys = RemoteKeyDispatcher(
             overlay = overlay,
             onSourceSwitch = { delta -> changeSource(delta) },
-            onToggleOverlay = { toggleOverlay() },
-            onHideOverlay = { hideOverlay() },
+            onToggleMenu = { toggleMenu() },
+            onHideMenu = { hideOverlay() },
+            onExit = { finish() },
         )
 
         overlay.start()
-        showOverlay()
+        hideOverlay()
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -80,7 +81,7 @@ class MainActivity : Activity() {
                 if (touchMoved && abs(dx) > dp(60) && abs(dx) > abs(dy) * 1.3f) {
                     changeSource(if (dx < 0) 1 else -1)
                 } else if (!touchMoved && !downInOverlay) {
-                    if (overlayVisibleAtDown) hideOverlay() else showOverlay()
+                    toggleMenu()
                 }
             }
         }
@@ -90,13 +91,13 @@ class MainActivity : Activity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean =
         remoteKeys.dispatch(event) { super.dispatchKeyEvent(it) }
 
-    private fun toggleOverlay() {
-        if (overlay.visibility == View.VISIBLE) hideOverlay() else showOverlay()
+    private fun toggleMenu() {
+        if (overlay.visibility == View.VISIBLE) hideOverlay() else showGroupMenu()
     }
 
-    private fun showOverlay() {
+    private fun showGroupMenu() {
         overlay.visibility = View.VISIBLE
-        overlay.focusList()
+        overlay.focusTab()
     }
 
     private fun hideOverlay() {

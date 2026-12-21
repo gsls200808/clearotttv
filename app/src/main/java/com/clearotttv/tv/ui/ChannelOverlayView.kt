@@ -80,8 +80,8 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
                 override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
                     if (suppressSelectionPlay) return
                     if (position < 0 || position >= currentChannels.size) return
-                    if (position == selectedPosition && playingKey == key(currentChannels[position])) return
-                    selectAndPlay(position)
+                    if (position == selectedPosition) return
+                    highlight(position)
                 }
 
                 override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
@@ -108,29 +108,38 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
         }
     }
 
-    /** 换台；delta 可跨分组，长按翻页时一次跳过多条 */
+    /** 无菜单时换台：当前分组内循环，不跨组 */
     fun stepChannel(delta: Int) {
-        if (groups.isEmpty() || currentChannels.isEmpty() || delta == 0) return
-        var remaining = delta
-        var guard = 0
-        while (remaining != 0 && guard++ < 64) {
-            val idx = selectedPosition + remaining
-            if (idx in currentChannels.indices) {
-                setSelectionSilently(idx)
-                selectAndPlay(idx)
-                return
-            }
-            val forward = remaining > 0
-            val overshoot = if (forward) idx - currentChannels.size else idx + 1
-            val nextGroup = ((currentGroupIndex + if (forward) 1 else -1) % groups.size + groups.size) % groups.size
-            loadGroup(nextGroup, false)
-            if (currentChannels.isEmpty()) return
-            val pos = (if (forward) 0 else currentChannels.size - 1).coerceIn(0, currentChannels.size - 1)
-            setSelectionSilently(pos)
-            selectedPosition = pos
-            remaining = overshoot
-        }
-        selectAndPlay(selectedPosition)
+        val pos = moveSelection(delta)
+        if (pos >= 0) selectAndPlay(pos)
+    }
+
+    /** 菜单二级列表中仅移动高亮，不播放 */
+    fun stepSelection(delta: Int) {
+        moveSelection(delta)
+    }
+
+    private fun moveSelection(delta: Int): Int {
+        if (currentChannels.isEmpty() || delta == 0) return -1
+        val size = currentChannels.size
+        val pos = ((selectedPosition + delta) % size + size) % size
+        setHighlight(pos)
+        return pos
+    }
+
+    private fun highlight(position: Int) {
+        if (position !in currentChannels.indices || position == selectedPosition) return
+        setHighlight(position)
+    }
+
+    private fun setHighlight(position: Int) {
+        val ch = currentChannels[position]
+        val idx = sourceIndexFor(ch)
+        selectedPosition = position
+        currentChannel = ch
+        currentSourceIndex = idx
+        setSelectionSilently(position)
+        adapter.notifyDataSetChanged()
     }
 
     fun focusList() {
@@ -163,6 +172,18 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
     fun listHasFocus(): Boolean = listView.isFocused
 
     fun isAtFirstChannel(): Boolean = selectedPosition <= 0
+
+    fun isAtLastChannel(): Boolean = currentChannels.isNotEmpty() && selectedPosition >= currentChannels.size - 1
+
+    /** OK 的两级确认：一级选组后进入二级列表，二级确认后播放并关闭菜单 */
+    fun confirmFocused() {
+        if (tabHasFocus()) {
+            focusList()
+        } else if (listHasFocus() && selectedPosition in currentChannels.indices) {
+            selectAndPlay(selectedPosition)
+            onItemClicked?.invoke()
+        }
+    }
 
     private fun setSelectionSilently(position: Int) {
         suppressSelectionPlay = true
@@ -201,10 +222,7 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
                 setPadding(dp(12), dp(6), dp(12), dp(6))
                 isClickable = true
                 isFocusable = true
-                setOnClickListener {
-                    loadGroup(index, true)
-                    focusList()
-                }
+                setOnClickListener { focusList() }
                 setOnFocusChangeListener { _, hasFocus ->
                     if (hasFocus && currentGroupIndex != index) {
                         loadGroup(index, false)
@@ -254,6 +272,11 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
         adapter.notifyDataSetChanged()
         updateTabStyles()
         setSelectionSilently(0)
+        if (currentChannels.isNotEmpty()) {
+            val ch = currentChannels[0]
+            currentChannel = ch
+            currentSourceIndex = (rememberSource[key(ch)] ?: 0).coerceIn(0, ch.sources.size - 1)
+        }
         if (playFirst && currentChannels.isNotEmpty()) {
             val ch = currentChannels[0]
             if (playingKey != key(ch)) selectAndPlay(0) else adapter.notifyDataSetChanged()

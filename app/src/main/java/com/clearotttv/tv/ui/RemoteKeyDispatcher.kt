@@ -10,7 +10,7 @@ private const val LONG_PRESS_DELAY_MS = 500L
 private const val PAGE_INTERVAL_MS = 120L
 
 /** 长按方向键/频道加减键后按页跳转，避免 517 项只能逐条滚动 */
-internal class LongPressPager(private val onStep: (Int) -> Unit) {
+internal class LongPressPager(var onStep: (Int) -> Unit) {
     private val handler = Handler(Looper.getMainLooper())
     private var direction = 0
 
@@ -37,14 +37,15 @@ internal class LongPressPager(private val onStep: (Int) -> Unit) {
 }
 
 /**
- * 电视遥控器导航：面板内保留 ListView 原生焦点/确认行为，
- * 分组标签获得焦点后左右切换标签、OK 进入列表；面板外左右切源、上下换台。
+ * 菜单关闭：左右切源、上下切台（组内循环）、OK 弹出组/频道两级菜单、Back 退出。
+ * 菜单打开：一级选组、OK 进入二级选台、OK 确认播放并关闭菜单；Back 关闭菜单。
  */
 internal class RemoteKeyDispatcher(
     private val overlay: ChannelOverlayView,
     private val onSourceSwitch: (Int) -> Unit,
-    private val onToggleOverlay: () -> Unit,
-    private val onHideOverlay: () -> Unit,
+    private val onToggleMenu: () -> Unit,
+    private val onHideMenu: () -> Unit,
+    private val onExit: () -> Unit,
 ) {
     private val pager = LongPressPager { delta -> overlay.stepChannel(delta) }
     private val consumedDowns = HashSet<Int>()
@@ -70,11 +71,13 @@ internal class RemoteKeyDispatcher(
         return when (code) {
             KeyEvent.KEYCODE_CHANNEL_UP -> {
                 consumedDowns.add(code)
+                pager.onStep = { delta -> overlay.stepChannel(delta) }
                 pager.start(-1, stepImmediately = true)
                 true
             }
             KeyEvent.KEYCODE_CHANNEL_DOWN -> {
                 consumedDowns.add(code)
+                pager.onStep = { delta -> overlay.stepChannel(delta) }
                 pager.start(1, stepImmediately = true)
                 true
             }
@@ -91,28 +94,28 @@ internal class RemoteKeyDispatcher(
             KeyEvent.KEYCODE_DPAD_CENTER,
             KeyEvent.KEYCODE_ENTER,
             KeyEvent.KEYCODE_NUMPAD_ENTER -> {
-                if (visible && (overlay.tabHasFocus() || overlay.listHasFocus())) superDispatch(event)
-                else {
-                    onToggleOverlay()
-                    true
-                }
+                if (visible) overlay.confirmFocused() else onToggleMenu()
+                true
             }
             KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> {
-                onToggleOverlay()
+                onToggleMenu()
                 true
             }
             KeyEvent.KEYCODE_DPAD_UP -> {
                 if (!visible || (!overlay.tabHasFocus() && !overlay.listHasFocus())) {
                     consumedDowns.add(code)
+                    pager.onStep = { delta -> overlay.stepChannel(delta) }
                     pager.start(-1, stepImmediately = true)
                     true
                 } else if (overlay.tabHasFocus()) {
                     superDispatch(event)
                 } else if (overlay.isAtFirstChannel()) {
                     pager.cancel()
-                    overlay.focusTab()
+                    pager.onStep = { delta -> overlay.stepSelection(delta) }
+                    overlay.stepSelection(-1)
                     true
                 } else {
+                    pager.onStep = { delta -> overlay.stepSelection(delta) }
                     pager.start(-1, stepImmediately = false)
                     superDispatch(event)
                 }
@@ -120,23 +123,27 @@ internal class RemoteKeyDispatcher(
             KeyEvent.KEYCODE_DPAD_DOWN -> {
                 if (!visible || (!overlay.tabHasFocus() && !overlay.listHasFocus())) {
                     consumedDowns.add(code)
+                    pager.onStep = { delta -> overlay.stepChannel(delta) }
                     pager.start(1, stepImmediately = true)
                     true
                 } else if (overlay.tabHasFocus()) {
                     overlay.focusList()
                     true
+                } else if (overlay.isAtLastChannel()) {
+                    pager.cancel()
+                    pager.onStep = { delta -> overlay.stepSelection(delta) }
+                    overlay.stepSelection(1)
+                    true
                 } else {
+                    pager.onStep = { delta -> overlay.stepSelection(delta) }
                     pager.start(1, stepImmediately = false)
                     superDispatch(event)
                 }
             }
             KeyEvent.KEYCODE_BACK -> {
-                if (visible) {
-                    onHideOverlay()
-                    true
-                } else {
-                    superDispatch(event)
-                }
+                consumedDowns.add(code)
+                if (visible) onHideMenu() else onExit()
+                true
             }
             else -> superDispatch(event)
         }
