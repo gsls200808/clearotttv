@@ -3,14 +3,22 @@ package com.clearotttv.tv.provider
 import android.content.Context
 import android.os.Build
 import com.clearotttv.tv.BuildConfig
+import java.net.Inet4Address
 import java.net.InetSocketAddress
+import java.net.NetworkInterface
 import java.net.Socket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLSocket
 
-/** 电视端排障信息：JS/WASM、TLS WebSocket、设备与版本 */
+/** 电视端排障信息：JS/WASM、TLS WebSocket、MQTT、设备与版本 */
 object Diagnostics {
 
-    fun fullDiagnosis(): String {
+    @Volatile
+    var lastReport: String = "尚未生成诊断信息"
+        private set
+
+    fun fullDiagnosis(context: Context): String {
         val js = try {
             JsRuntime.evaluate(
                 "JSON.stringify({wasm: typeof WebAssembly !== 'undefined' && typeof WebAssembly.compile === 'function'," +
@@ -19,11 +27,37 @@ object Diagnostics {
         } catch (e: Exception) {
             "获取失败：${e.message}"
         }
-        return buildString {
+        val report = buildString {
             append("【WebAssembly / JS】\n").append(js).append("\n\n")
             append("【WebSocket SSL / TLS】\n").append(tlsCheck()).append('\n')
-            append("说明：检测对 bapi.guangdianyun.tv:443 的 TLS 握手与 SNI。")
+            append("说明：检测对 bapi.guangdianyun.tv:443 的 TLS 握手与 SNI。\n\n")
+            append("【MQTT over WebSocket】\n").append(mqttCheck()).append('\n')
+            append("说明：检测对 mqttdms.aodianyun.com:8300 的 WebSocket 握手。\n\n")
+            append("【系统信息】\n").append(systemInfo(context)).append("\n\n")
+            append("【软件版本】\n").append(appInfo())
         }
+        lastReport = report
+        return report
+    }
+
+    fun lanIp(): String? {
+        try {
+            val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
+            while (interfaces.hasMoreElements()) {
+                val ni = interfaces.nextElement()
+                if (!ni.isUp || ni.isLoopback || ni.isVirtual) continue
+                val addresses = ni.inetAddresses
+                while (addresses.hasMoreElements()) {
+                    val addr = addresses.nextElement()
+                    if (addr is Inet4Address && !addr.isLoopbackAddress && !addr.isLinkLocalAddress) {
+                        return addr.hostAddress
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            return null
+        }
+        return null
     }
 
     fun systemInfo(context: Context): String {
@@ -50,6 +84,40 @@ object Diagnostics {
             .append(" (").append(BuildConfig.VERSION_CODE).append(")\n")
         append("包名：").append(BuildConfig.APPLICATION_ID).append('\n')
         append("版本类型：").append(BuildConfig.FLAVOR)
+    }
+
+    private fun mqttCheck(): String {
+        val done = CountDownLatch(1)
+        val result = arrayOf<String?>(null)
+        val ws = RawWebSocket(
+            host = "mqttdms.aodianyun.com",
+            port = 8300,
+            path = "/mqtt",
+            subprotocol = "mqtt",
+            onOpen = { socket ->
+                result[0] = "正常：WebSocket 握手成功"
+                done.countDown()
+                try { socket.close() } catch (ignore: Exception) {}
+            },
+            onBinary = { _, _ -> },
+            onText = { _, _ -> },
+            onClose = { done.countDown() },
+        )
+        Thread({
+            try {
+                ws.connect()
+            } catch (e: Exception) {
+                if (result[0] == null) {
+                    result[0] = "失败：${e.javaClass.simpleName} ${e.message ?: ""}"
+                }
+                done.countDown()
+            }
+        }, "diag-mqtt").apply { isDaemon = true }.start()
+        if (!done.await(10, TimeUnit.SECONDS)) {
+            try { ws.close() } catch (ignore: Exception) {}
+            result[0] = "超时：10 秒内未完成 WebSocket 握手"
+        }
+        return result[0] ?: "连接已关闭"
     }
 
     private fun tlsCheck(): String {

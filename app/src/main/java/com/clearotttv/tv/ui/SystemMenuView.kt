@@ -1,6 +1,7 @@
 package com.clearotttv.tv.ui
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
@@ -11,13 +12,18 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.TextView
+import com.clearotttv.tv.api.ApiForegroundService
 import com.clearotttv.tv.provider.Diagnostics
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.qrcode.QRCodeWriter
 
-/** 右侧系统菜单：诊断、系统信息、软件版本 */
+/** 右侧系统菜单：诊断、系统信息、软件版本；诊断后显示局域网二维码 */
 class SystemMenuView(context: Context) : LinearLayout(context) {
 
     var onClose: (() -> Unit)? = null
@@ -29,6 +35,17 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
         setTextColor(0xFFE5E7EB.toInt())
         setPadding(dp(4), dp(12), dp(4), dp(4))
         text = "选择一项查看详情"
+    }
+    private val qrView = ImageView(context).apply {
+        visibility = GONE
+        adjustViewBounds = true
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        setPadding(0, dp(12), 0, dp(8))
+    }
+    private val infoBox = LinearLayout(context).apply {
+        orientation = VERTICAL
+        addView(detailView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        addView(qrView, LayoutParams(dp(180), dp(180)).apply { gravity = Gravity.CENTER_HORIZONTAL })
     }
 
     init {
@@ -67,8 +84,8 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
             setOnItemClickListener { _, _, position, _ ->
                 when (position) {
                     0 -> runDiagnosis()
-                    1 -> detailView.text = Diagnostics.systemInfo(context)
-                    2 -> detailView.text = Diagnostics.appInfo()
+                    1 -> showInfo(Diagnostics.systemInfo(context))
+                    2 -> showInfo(Diagnostics.appInfo())
                     3 -> onClose?.invoke()
                 }
             }
@@ -78,7 +95,7 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
         val divider = View(context).apply { setBackgroundColor(0x33FFFFFF) }
         addView(divider, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply { topMargin = dp(10) })
 
-        val scroll = ScrollView(context).apply { addView(detailView) }
+        val scroll = ScrollView(context).apply { addView(infoBox) }
         addView(scroll, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
     }
 
@@ -88,16 +105,53 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
         list.setSelection(0)
     }
 
+    private fun showInfo(text: String) {
+        qrView.visibility = GONE
+        detailView.text = text
+    }
+
     private fun runDiagnosis() {
+        qrView.visibility = GONE
         detailView.text = "检测中..."
         Thread {
             val result = try {
-                Diagnostics.fullDiagnosis()
+                Diagnostics.fullDiagnosis(context)
             } catch (e: Exception) {
                 "诊断失败：${e.message}"
             }
-            handler.post { detailView.text = result }
+            val url = Diagnostics.lanIp()?.let { "http://$it:${ApiForegroundService.PORT}/diag.html" }
+            handler.post {
+                detailView.text = buildString {
+                    append(result)
+                    if (url != null) append("\n\n局域网地址：").append(url)
+                    else append("\n\n未获取到局域网 IP，二维码不可用")
+                }
+                if (url != null) {
+                    val bitmap = qrBitmap(url, dp(180))
+                    if (bitmap != null) {
+                        qrView.setImageBitmap(bitmap)
+                        qrView.visibility = VISIBLE
+                    }
+                }
+            }
         }.apply { isDaemon = true }.start()
+    }
+
+    private fun qrBitmap(text: String, size: Int): Bitmap? = try {
+        val hints = mapOf<EncodeHintType, Any>(
+            EncodeHintType.CHARACTER_SET to "UTF-8",
+            EncodeHintType.MARGIN to 1,
+        )
+        val matrix = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, size, size, hints)
+        val bitmap = Bitmap.createBitmap(matrix.width, matrix.height, Bitmap.Config.ARGB_8888)
+        for (x in 0 until matrix.width) {
+            for (y in 0 until matrix.height) {
+                bitmap.setPixel(x, y, if (matrix[x, y]) Color.BLACK else Color.WHITE)
+            }
+        }
+        bitmap
+    } catch (e: Exception) {
+        null
     }
 
     private fun roundBg(color: Int, radiusDp: Int): GradientDrawable =

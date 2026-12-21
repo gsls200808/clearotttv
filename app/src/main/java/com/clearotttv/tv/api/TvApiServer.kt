@@ -3,6 +3,7 @@ package com.clearotttv.tv.api
 import com.clearotttv.tv.provider.AdyProvider
 import com.clearotttv.tv.provider.ApiError
 import com.clearotttv.tv.provider.CctvProvider
+import com.clearotttv.tv.provider.Diagnostics
 import com.clearotttv.tv.provider.ChannelCatalog
 import com.clearotttv.tv.provider.CztvProvider
 import com.clearotttv.tv.provider.FhxProvider
@@ -102,6 +103,19 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
                         json,
                     )
                     res.addHeader("Cache-Control", "no-cache")
+                    res.addHeader("Access-Control-Allow-Origin", "*")
+                    res
+                }
+
+                uri == "/diag.html" -> diagPage()
+
+                uri == "/diag.txt" -> {
+                    val res = newFixedLengthResponse(
+                        Response.Status.OK,
+                        "text/plain; charset=utf-8",
+                        Diagnostics.lastReport,
+                    )
+                    res.addHeader("Cache-Control", "no-store")
                     res.addHeader("Access-Control-Allow-Origin", "*")
                     res
                 }
@@ -239,6 +253,23 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
             body,
         )
         res.addHeader("Access-Control-Allow-Origin", "*")
+        return res
+    }
+
+    private fun diagPage(): Response {
+        val html = """
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>clearOTTTV 诊断信息</title>
+<style>body{font-family:system-ui,sans-serif;margin:20px;background:#111;color:#eee}pre{white-space:pre-wrap;background:#1c1c1c;padding:12px;border-radius:8px}button{font-size:18px;padding:10px 20px}</style>
+</head><body><h3>clearOTTTV 诊断信息</h3><pre id="diag">加载中...</pre>
+<button onclick="copyDiag()">复制诊断信息</button>
+<script>
+fetch('/diag.txt').then(function(r){return r.text()}).then(function(t){document.getElementById('diag').textContent=t});
+function copyDiag(){var t=document.getElementById('diag').textContent||'';if(navigator.clipboard){navigator.clipboard.writeText(t).then(function(){alert('已复制')})}else{var a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();document.execCommand('copy');document.body.removeChild(a);alert('已复制')}}
+</script></body></html>
+""".trimIndent()
+        val res = newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", html)
+        res.addHeader("Cache-Control", "no-store")
         return res
     }
 
