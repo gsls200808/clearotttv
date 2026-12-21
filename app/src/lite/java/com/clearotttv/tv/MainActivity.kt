@@ -97,7 +97,7 @@ class MainActivity : Activity() {
 
     private fun showGroupMenu() {
         overlay.visibility = View.VISIBLE
-        overlay.focusTab()
+        overlay.focusCurrentPlaying()
     }
 
     private fun hideOverlay() {

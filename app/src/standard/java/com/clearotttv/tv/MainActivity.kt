@@ -112,7 +112,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showGroupMenu() {
         overlay.visibility = View.VISIBLE
-        overlay.focusTab()
+        overlay.focusCurrentPlaying()
     }
 
     private fun hideOverlay() {

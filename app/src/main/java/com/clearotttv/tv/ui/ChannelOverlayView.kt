@@ -155,6 +155,32 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
         updateTabStyles()
     }
 
+    /** OK 打开菜单时定位到当前播放频道的分组与频道 */
+    fun focusCurrentPlaying() {
+        val k = playingKey
+        if (k == null) {
+            focusTab()
+            return
+        }
+        var targetGroup = -1
+        var targetPos = -1
+        for ((groupIndex, group) in groups.withIndex()) {
+            val pos = group.second.indexOfFirst { key(it) == k }
+            if (pos >= 0) {
+                targetGroup = groupIndex
+                targetPos = pos
+                break
+            }
+        }
+        if (targetGroup < 0 || targetPos < 0) {
+            focusTab()
+            return
+        }
+        if (targetGroup != currentGroupIndex) loadGroup(targetGroup, false)
+        setHighlight(targetPos)
+        focusTab(targetGroup)
+    }
+
     /** 分组标签获得焦点时左右切换分组（滚动容器可能消费方向键，这里显式移动焦点） */
     fun stepTab(delta: Int) {
         if (groups.isEmpty()) return

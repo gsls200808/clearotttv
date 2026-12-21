@@ -10,8 +10,8 @@ android {
     defaultConfig {
         applicationId "com.clearotttv.tv"
         targetSdk 34
-        versionCode 20
-        versionName "0.2.15"
+        versionCode 21
+        versionName "0.2.16"
     }
 
     // standard: 安卓 5.0(API 21)+，Media3/ExoPlayer 播放
