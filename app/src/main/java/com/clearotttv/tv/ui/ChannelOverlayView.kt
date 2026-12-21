@@ -58,14 +58,14 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
             LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT),
         )
 
-        val divider = View(context).apply { setBackgroundColor(0x33FFFFFF) }
-        addView(divider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply {
+        val dividerLine = View(context).apply { setBackgroundColor(0x33FFFFFF) }
+        addView(dividerLine, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply {
             topMargin = dp(8)
             bottomMargin = dp(2)
         })
 
         listView = ListView(context).apply {
-            divider = null
+            setDivider(null)
             selector = ColorDrawable(Color.TRANSPARENT)
             clipToPadding = false
             setPadding(0, dp(4), 0, dp(4))
