@@ -59,11 +59,11 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
                         if (position in groups.indices && position != currentGroupIndex) {
                             currentGroupIndex = position
                             loadGroup(position, false)
-                            adapter.notifyDataSetChanged()
+                            this@ChannelOverlayView.adapter.notifyDataSetChanged()
                         }
                     } else if (position in currentChannels.indices && position != selectedPosition) {
                         selectChannelInData(position)
-                        adapter.notifyDataSetChanged()
+                        this@ChannelOverlayView.adapter.notifyDataSetChanged()
                     }
                 }
 
