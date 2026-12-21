@@ -1,6 +1,7 @@
 package com.clearotttv.tv
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
@@ -26,6 +27,7 @@ class MainActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var overlay: ChannelOverlayView
     private lateinit var remoteKeys: RemoteKeyDispatcher
+    private var exitDialog: AlertDialog? = null
     private var downInOverlay = false
     private var overlayVisibleAtDown = false
     private var downX = 0f
@@ -54,7 +56,7 @@ class MainActivity : Activity() {
             onSourceSwitch = { delta -> changeSource(delta) },
             onToggleMenu = { toggleMenu() },
             onHideMenu = { hideOverlay() },
-            onExit = { finish() },
+            onExit = { confirmExit() },
         )
 
         overlay.start()
@@ -88,8 +90,22 @@ class MainActivity : Activity() {
         return super.dispatchTouchEvent(ev)
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-        remoteKeys.dispatch(event) { super.dispatchKeyEvent(it) }
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (exitDialog?.isShowing == true) return super.dispatchKeyEvent(event)
+        return remoteKeys.dispatch(event) { super.dispatchKeyEvent(it) }
+    }
+
+    private fun confirmExit() {
+        if (exitDialog?.isShowing == true) return
+        remoteKeys.cancelLongPress()
+        exitDialog = AlertDialog.Builder(this)
+            .setTitle("退出播放")
+            .setMessage("确定要退出 clearOTTTV 吗？")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("确定") { _, _ -> finish() }
+            .setOnDismissListener { exitDialog = null }
+            .show()
+    }
 
     private fun toggleMenu() {
         if (overlay.visibility == View.VISIBLE) hideOverlay() else showGroupMenu()
@@ -131,6 +147,8 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         remoteKeys.cancelLongPress()
+        exitDialog?.dismiss()
+        exitDialog = null
         videoView.stopPlayback()
         super.onDestroy()
     }
