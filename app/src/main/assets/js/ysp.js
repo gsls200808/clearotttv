@@ -2,6 +2,17 @@
 (function () {
   var ACTIVE_URL = 'https://www.yangshipin.cn';
   var ACTIVE_HOST = 'www.yangshipin.cn';
+  var FAKE_LOC = {
+    href: ACTIVE_URL + '/tv/home',
+    protocol: 'https:',
+    host: ACTIVE_HOST,
+    hostname: ACTIVE_HOST,
+    origin: ACTIVE_URL,
+    pathname: '/tv/home',
+    search: '',
+    hash: '',
+    port: ''
+  };
   var MEDIA_TAG = '1797697800024';
   var TAG_EXTEND = 2048;
 
@@ -145,7 +156,6 @@
   var cmgReady = null;
   var cmgMod = null;
   var vmpTag = '';
-  var diagCount = 0;
 
   function initCmg() {
     if (cmgReady) return cmgReady;
@@ -157,13 +167,27 @@
       var playerJson = arr[1];
       if (workerJs.indexOf(ASM_NEEDLE) < 0) throw new Error('YSP CMG runtime not supported');
       var patched = workerJs.replace(ASM_NEEDLE, ASM_FETCH_SHIM);
-      // WebView 以 file:///android_asset 打开时 location.host 为空，固定为央视频域名
+      // WebView 以 file:///android_asset 或本地页面打开时 location 与央视频域名不一致，
+      // CMG 运行时会同时通过 eval 和 embind 读取 location，需要两处统一伪装成央视频页面
+      patched = patched.replace(
+        'function __emval_get_property(A,e){return __emval_register((A=requireHandle(A))[e=requireHandle(e)])}',
+        'function __emval_get_property(A,e){var __o=requireHandle(A),__k=requireHandle(e),' +
+          '__fl=(typeof window!=="undefined"&&window.__CMG_FAKE_LOC)||null,__v;' +
+          'if(__fl&&__o===location&&Object.prototype.hasOwnProperty.call(__fl,__k)){__v=__fl[__k];}' +
+          'else if(__fl&&(__o===window||__o===document)&&__k==="location"){__v=__fl;}' +
+          'else if(__fl&&__o===__fl&&Object.prototype.hasOwnProperty.call(__fl,__k)){__v=__fl[__k];}' +
+          'else{__v=__o[__k];}' +
+          'return __emval_register(__v)}'
+      );
       patched = patched.replace(
         'var name=UTF8ToString(thearg),a=eval(name)',
-        'var name=UTF8ToString(thearg),a=(name==="self.location.host"||name==="location.host")?"' +
-          ACTIVE_HOST + '":eval(name)'
+        'var name=UTF8ToString(thearg),' +
+          '__fl=(typeof window!=="undefined"&&window.__CMG_FAKE_LOC)||{},' +
+          '__m=/^(?:window\\.|self\\.|document\\.)?location\\.(\\w+)$/.exec(name),' +
+          'a=(__m&&Object.prototype.hasOwnProperty.call(__fl,__m[1]))?__fl[__m[1]]:eval(name)'
       );
       window.__CMG_JSON = playerJson;
+      window.__CMG_FAKE_LOC = FAKE_LOC;
       var moduleObj = { exports: {} };
       var factory;
       try {
@@ -250,10 +274,6 @@
           if (fn) fn(tagPtr, dataPtr, data.length, extraLen);
         }
         var outLen = mod._CMG_jsdecLive8(tagPtr, dataPtr, data.length, extraLen);
-        if (diagCount < 24) {
-          diagCount++;
-          console.log('YSPDIAG len=' + data.length + ' ptr=' + dataPtr + ' tagPtr=' + tagPtr + ' tag=' + vmpTag + ' outLen=' + outLen);
-        }
         if (outLen <= 0) return data;
         return new Uint8Array(mod.HEAPU8.subarray(dataPtr, dataPtr + outLen));
       } finally {
@@ -438,10 +458,6 @@
         if (out.length === 0) continue;
         var available = nextScPos - nal.start;
         if (out.length > available) {
-          if (diagCount < 24) {
-            diagCount++;
-            console.log('YSPDIAG skip big out=' + out.length + ' avail=' + available);
-          }
           continue;
         }
         flat.set(out, nal.start);
