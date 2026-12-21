@@ -27,7 +27,7 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
     private val currentChannels = ArrayList<ChannelCatalog.MergedChannel>()
     private val rememberSource = HashMap<String, Int>()
     private val listView: ListView
-    private val adapter: RowAdapter
+    private val adapter: RowAdapter = RowAdapter()
     private var currentGroupIndex = 0
     private var selectedPosition = 0
     private var showingGroups = true
@@ -78,7 +78,6 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
                 }
             }
         }
-        adapter = RowAdapter()
         listView.adapter = adapter
         addView(listView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
