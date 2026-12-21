@@ -1,5 +1,6 @@
 package com.clearotttv.tv.provider
 
+import android.os.Build
 import android.util.Base64
 import java.net.HttpURLConnection
 import java.net.Socket
@@ -36,6 +37,11 @@ object HttpUtil {
     internal val adyTlsFactory: SSLSocketFactory by lazy { wrapFactory(AdyTrust.socketFactory) }
 
     private fun wrapFactory(base: SSLSocketFactory): SSLSocketFactory = object : SSLSocketFactory() {
+        private fun prepare(s: SSLSocket, host: String?): Socket {
+            setSni(s, host)
+            return enableTls(s)
+        }
+
         private fun enableTls(s: SSLSocket): Socket {
             val supported = s.supportedProtocols.toSet()
             val desired = listOf("TLSv1.3", "TLSv1.2", "TLSv1.1", "TLSv1")
@@ -44,17 +50,27 @@ object HttpUtil {
             return s
         }
 
-        override fun createSocket(): Socket = enableTls(base.createSocket() as SSLSocket)
+        /** Android 5/6 的 Conscrypt 只有显式 setHostname 才写 SNI，裸 Socket 握手必须补上 */
+        private fun setSni(s: SSLSocket, host: String?) {
+            if (Build.VERSION.SDK_INT >= 23 || host.isNullOrEmpty() || host[0].isDigit()) return
+            try {
+                s.javaClass.getMethod("setHostname", String::class.java).invoke(s, host)
+            } catch (ignored: Exception) {
+                // 非 Conscrypt Socket 或新版本无隐藏方法，忽略
+            }
+        }
+
+        override fun createSocket(): Socket = prepare(base.createSocket() as SSLSocket, null)
         override fun createSocket(s: Socket, host: String, port: Int, autoClose: Boolean): Socket =
-            enableTls(base.createSocket(s, host, port, autoClose) as SSLSocket)
+            prepare(base.createSocket(s, host, port, autoClose) as SSLSocket, host)
         override fun createSocket(host: String, port: Int): Socket =
-            enableTls(base.createSocket(host, port) as SSLSocket)
+            prepare(base.createSocket(host, port) as SSLSocket, host)
         override fun createSocket(host: String, port: Int, localHost: java.net.InetAddress, localPort: Int): Socket =
-            enableTls(base.createSocket(host, port, localHost, localPort) as SSLSocket)
+            prepare(base.createSocket(host, port, localHost, localPort) as SSLSocket, host)
         override fun createSocket(host: java.net.InetAddress, port: Int): Socket =
-            enableTls(base.createSocket(host, port) as SSLSocket)
+            prepare(base.createSocket(host, port) as SSLSocket, null)
         override fun createSocket(address: java.net.InetAddress, port: Int, localAddress: java.net.InetAddress, localPort: Int): Socket =
-            enableTls(base.createSocket(address, port, localAddress, localPort) as SSLSocket)
+            prepare(base.createSocket(address, port, localAddress, localPort) as SSLSocket, null)
         override fun getDefaultCipherSuites(): Array<String> = base.defaultCipherSuites
         override fun getSupportedCipherSuites(): Array<String> = base.supportedCipherSuites
     }
