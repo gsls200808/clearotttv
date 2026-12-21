@@ -108,7 +108,7 @@ internal class RemoteKeyDispatcher(
                 if (!visible) {
                     consumedDowns.add(code)
                     pager.onStep = { delta -> overlay.stepChannel(delta) }
-                    pager.start(-1, stepImmediately = true)
+                    pager.start(1, stepImmediately = true)
                     true
                 } else {
                     pager.onStep = { delta -> overlay.stepSelection(delta) }
@@ -126,7 +126,7 @@ internal class RemoteKeyDispatcher(
                 if (!visible) {
                     consumedDowns.add(code)
                     pager.onStep = { delta -> overlay.stepChannel(delta) }
-                    pager.start(1, stepImmediately = true)
+                    pager.start(-1, stepImmediately = true)
                     true
                 } else {
                     pager.onStep = { delta -> overlay.stepSelection(delta) }

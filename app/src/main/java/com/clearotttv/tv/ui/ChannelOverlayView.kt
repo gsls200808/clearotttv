@@ -150,7 +150,7 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
 
     fun channelHasFocus(): Boolean = channelList.isFocused
 
-    /** OK 打开菜单时定位到当前播放频道的分组与频道 */
+    /** OK 打开菜单时定位到当前播放频道所在分组下的频道行 */
     fun focusCurrentPlaying() {
         val k = playingKey
         if (k != null) {
@@ -163,7 +163,7 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
             }
         }
         refresh()
-        focusGroupList()
+        focusChannelList()
     }
 
     /** 分组确认：把该组频道加载到右侧并把焦点交给频道列表 */
