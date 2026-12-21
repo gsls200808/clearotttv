@@ -16,7 +16,7 @@ import android.widget.TextView
 import com.clearotttv.tv.provider.ChannelCatalog
 
 /**
- * 透明频道选择层：一级为逐行分组，OK 展开后为逐行频道；同名频道合并为一行，左右切换来源。
+ * 透明频道选择层：左侧分组列表，OK 后在右侧展开该组频道；同名频道合并为一行，左右切换来源。
  */
 class ChannelOverlayView(context: Context) : LinearLayout(context) {
 
@@ -26,170 +26,186 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
     private val groups: List<Pair<String, List<ChannelCatalog.MergedChannel>>> = ChannelCatalog.mergedByGroup()
     private val currentChannels = ArrayList<ChannelCatalog.MergedChannel>()
     private val rememberSource = HashMap<String, Int>()
-    private val listView: ListView
-    private val adapter: RowAdapter = RowAdapter()
+    private val groupList: ListView
+    private val channelList: ListView
+    private val groupAdapter = GroupAdapter()
+    private val channelAdapter = ChannelAdapter()
     private var currentGroupIndex = 0
     private var selectedPosition = 0
-    private var showingGroups = true
     private var currentChannel: ChannelCatalog.MergedChannel? = null
     private var currentSourceIndex = 0
     private var playingKey: String? = null
-    private var suppressSelectionChange = false
+    private var suppressGroupSelection = false
+    private var suppressChannelSelection = false
 
     init {
-        orientation = VERTICAL
+        orientation = HORIZONTAL
         setPadding(dp(12), dp(10), dp(12), dp(8))
         background = GradientDrawable(
             GradientDrawable.Orientation.LEFT_RIGHT,
             intArrayOf(0xD90B1220.toInt(), 0x8C0B1220.toInt(), 0x260B1220.toInt()),
         )
 
-        listView = ListView(context).apply {
+        groupList = ListView(context).apply {
             id = View.generateViewId()
             setDivider(null)
             selector = ColorDrawable(Color.TRANSPARENT)
-            clipToPadding = false
-            setPadding(0, dp(4), 0, dp(4))
             isFocusable = true
             isFocusableInTouchMode = true
             setOnItemSelectedListener(object : android.widget.AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                    if (suppressSelectionChange) return
-                    if (showingGroups) {
-                        if (position in groups.indices && position != currentGroupIndex) {
-                            currentGroupIndex = position
-                            loadGroup(position, false)
-                            this@ChannelOverlayView.adapter.notifyDataSetChanged()
-                        }
-                    } else if (position in currentChannels.indices && position != selectedPosition) {
-                        selectChannelInData(position)
-                        this@ChannelOverlayView.adapter.notifyDataSetChanged()
+                    if (suppressGroupSelection) return
+                    if (position in groups.indices && position != currentGroupIndex) {
+                        currentGroupIndex = position
+                        loadGroup(position, false)
+                        refresh()
+                        setChannelSelectionSilently(selectedPosition)
                     }
                 }
 
                 override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
             })
             setOnItemClickListener { _, _, position, _ ->
-                if (showingGroups) {
-                    if (position in groups.indices) expandGroup(position)
-                } else if (position in currentChannels.indices) {
+                if (position in groups.indices) expandGroup(position)
+            }
+        }
+        channelList = ListView(context).apply {
+            id = View.generateViewId()
+            setDivider(null)
+            selector = ColorDrawable(Color.TRANSPARENT)
+            clipToPadding = false
+            setPadding(dp(4), 0, 0, 0)
+            isFocusable = true
+            isFocusableInTouchMode = true
+            setOnItemSelectedListener(object : android.widget.AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    if (suppressChannelSelection) return
+                    if (position in currentChannels.indices && position != selectedPosition) {
+                        selectChannelInData(position)
+                        channelAdapter.notifyDataSetChanged()
+                    }
+                }
+
+                override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            })
+            setOnItemClickListener { _, _, position, _ ->
+                if (position in currentChannels.indices) {
                     selectAndPlay(position)
                     onItemClicked?.invoke()
                 }
             }
         }
-        listView.adapter = adapter
-        addView(listView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        addView(groupList, LinearLayout.LayoutParams(dp(150), ViewGroup.LayoutParams.MATCH_PARENT))
+        addView(channelList, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
 
+        groupList.adapter = groupAdapter
+        channelList.adapter = channelAdapter
         if (groups.isNotEmpty()) loadGroup(0, false)
-        adapter.notifyDataSetChanged()
+        refresh()
     }
 
     fun start() {
-        if (currentChannels.isNotEmpty()) {
-            showingGroups = false
-            selectAndPlay(0)
-            adapter.notifyDataSetChanged()
-        }
+        if (currentChannels.isNotEmpty()) selectAndPlay(selectedPosition)
     }
 
     /** 无菜单时换台：当前分组内循环，不跨组 */
     fun stepChannel(delta: Int) {
         if (currentChannels.isEmpty() || delta == 0) return
         val size = currentChannels.size
-        val pos = ((selectedPosition + delta) % size + size) % size
-        selectAndPlay(pos)
+        selectAndPlay(((selectedPosition + delta) % size + size) % size)
     }
 
     /** 菜单内只移动高亮，不播放 */
     fun stepSelection(delta: Int) {
         if (delta == 0) return
-        if (showingGroups) {
+        if (groupHasFocus()) {
             if (groups.isEmpty()) return
             currentGroupIndex = ((currentGroupIndex + delta) % groups.size + groups.size) % groups.size
             loadGroup(currentGroupIndex, false)
-            setListSelectionSilently(currentGroupIndex)
-            adapter.notifyDataSetChanged()
+            refresh()
+            setGroupSelectionSilently(currentGroupIndex)
+            setChannelSelectionSilently(selectedPosition)
         } else {
             if (currentChannels.isEmpty()) return
             val size = currentChannels.size
             val pos = ((selectedPosition + delta) % size + size) % size
             selectChannelInData(pos)
-            setListSelectionSilently(pos)
-            adapter.notifyDataSetChanged()
+            channelAdapter.notifyDataSetChanged()
+            setChannelSelectionSilently(pos)
         }
     }
 
-    fun focusList() {
-        listView.requestFocus()
-        val row = if (showingGroups) currentGroupIndex else selectedPosition
-        val count = if (showingGroups) groups.size else currentChannels.size
-        if (row in 0 until count) setListSelectionSilently(row)
+    fun focusGroupList() {
+        groupList.requestFocus()
+        setGroupSelectionSilently(currentGroupIndex)
+        setChannelSelectionSilently(selectedPosition)
     }
+
+    fun focusChannelList() {
+        channelList.requestFocus()
+        setChannelSelectionSilently(selectedPosition)
+    }
+
+    fun groupHasFocus(): Boolean = groupList.isFocused
+
+    fun channelHasFocus(): Boolean = channelList.isFocused
 
     /** OK 打开菜单时定位到当前播放频道的分组与频道 */
     fun focusCurrentPlaying() {
         val k = playingKey
         if (k != null) {
             for ((groupIndex, group) in groups.withIndex()) {
-                val pos = group.second.indexOfFirst { key(it) == k }
-                if (pos >= 0) {
+                if (group.second.any { key(it) == k }) {
                     currentGroupIndex = groupIndex
                     loadGroup(groupIndex, false)
-                    selectChannelInData(pos)
                     break
                 }
             }
         }
-        showingGroups = true
-        adapter.notifyDataSetChanged()
-        focusList()
+        refresh()
+        focusGroupList()
     }
 
-    /** OK 在分组行展开该组频道；若展开的是当前播放组则定位到当前频道 */
+    /** 分组确认：把该组频道加载到右侧并把焦点交给频道列表 */
     fun expandGroup(index: Int) {
         if (index !in groups.indices) return
         currentGroupIndex = index
         loadGroup(index, false)
-        playingKey?.let { k ->
-            val pos = currentChannels.indexOfFirst { key(it) == k }
-            if (pos >= 0) selectChannelInData(pos)
-        }
-        showingGroups = false
-        adapter.notifyDataSetChanged()
-        focusList()
+        refresh()
+        focusChannelList()
     }
 
-    /** Back 在频道行返回分组行 */
     fun collapseToGroups() {
-        showingGroups = true
-        adapter.notifyDataSetChanged()
-        focusList()
+        focusGroupList()
     }
-
-    fun isShowingGroups(): Boolean = showingGroups
 
     fun isAtFirstChannel(): Boolean =
-        if (showingGroups) currentGroupIndex <= 0 else selectedPosition <= 0
+        if (groupHasFocus()) currentGroupIndex <= 0 else selectedPosition <= 0
 
     fun isAtLastChannel(): Boolean =
-        if (showingGroups) currentGroupIndex >= groups.size - 1
+        if (groupHasFocus()) currentGroupIndex >= groups.size - 1
         else currentChannels.isNotEmpty() && selectedPosition >= currentChannels.size - 1
 
-    /** OK 的一级展开、二级确认播放并关闭菜单 */
+    /** OK 一级展开右侧频道，二级确认播放并关闭菜单 */
     fun confirmFocused() {
-        if (showingGroups) {
+        if (groupHasFocus()) {
             expandGroup(currentGroupIndex)
-        } else if (selectedPosition in currentChannels.indices) {
+        } else if (channelHasFocus() && selectedPosition in currentChannels.indices) {
             selectAndPlay(selectedPosition)
             onItemClicked?.invoke()
         }
     }
 
-    private fun setListSelectionSilently(position: Int) {
-        suppressSelectionChange = true
-        listView.setSelection(position)
-        suppressSelectionChange = false
+    private fun setGroupSelectionSilently(position: Int) {
+        suppressGroupSelection = true
+        groupList.setSelection(position)
+        suppressGroupSelection = false
+    }
+
+    private fun setChannelSelectionSilently(position: Int) {
+        suppressChannelSelection = true
+        channelList.setSelection(position)
+        suppressChannelSelection = false
     }
 
     /** 左右切换当前频道来源；返回切换后的频道与来源序号 */
@@ -201,7 +217,7 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
         currentChannel = ch
         currentSourceIndex = next
         rememberSource[key(ch)] = next
-        adapter.notifyDataSetChanged()
+        channelAdapter.notifyDataSetChanged()
         onPlay?.invoke(ch, next)
         return ch to next
     }
@@ -213,11 +229,19 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
         currentChannels.addAll(groups[index].second)
         selectedPosition = 0
         if (currentChannels.isNotEmpty()) {
-            val ch = currentChannels[0]
+            val k = playingKey
+            val idx = if (k == null) 0 else currentChannels.indexOfFirst { key(it) == k }.let { if (it >= 0) it else 0 }
+            selectedPosition = idx
+            val ch = currentChannels[idx]
             currentChannel = ch
             currentSourceIndex = (rememberSource[key(ch)] ?: 0).coerceIn(0, ch.sources.size - 1)
         }
-        if (playFirst && currentChannels.isNotEmpty()) selectAndPlay(0)
+        if (playFirst && currentChannels.isNotEmpty()) selectAndPlay(selectedPosition)
+    }
+
+    private fun refresh() {
+        groupAdapter.notifyDataSetChanged()
+        channelAdapter.notifyDataSetChanged()
     }
 
     private fun selectChannelInData(position: Int) {
@@ -236,7 +260,7 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
         val k = key(ch)
         if (playingKey == k) {
             currentChannel = ch
-            adapter.notifyDataSetChanged()
+            channelAdapter.notifyDataSetChanged()
             return
         }
         val idx = (rememberSource[k] ?: 0).coerceIn(0, ch.sources.size - 1)
@@ -244,7 +268,8 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
         currentSourceIndex = idx
         playingKey = k
         rememberSource[k] = idx
-        adapter.notifyDataSetChanged()
+        channelAdapter.notifyDataSetChanged()
+        setChannelSelectionSilently(position)
         onPlay?.invoke(ch, idx)
     }
 
@@ -259,66 +284,80 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
         return idx.coerceIn(0, ch.sources.size - 1)
     }
 
-    private inner class RowAdapter : BaseAdapter() {
-        override fun getCount(): Int = if (showingGroups) groups.size else currentChannels.size
-
-        override fun getItem(position: Int): Any =
-            if (showingGroups) groups[position] else currentChannels[position]
-
+    private inner class GroupAdapter : BaseAdapter() {
+        override fun getCount(): Int = groups.size
+        override fun getItem(position: Int): Any = groups[position]
         override fun getItemId(position: Int): Long = position.toLong()
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
-            val row = if (convertView is LinearLayout) convertView else LinearLayout(context).apply {
-                orientation = HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(10), dp(9), dp(8), dp(9))
-                minimumHeight = dp(46)
-            }
-            while (row.childCount < 2) {
-                val nameView = TextView(context).apply {
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-                    maxLines = 1
-                    ellipsize = TextUtils.TruncateAt.END
-                }
-                val badgeView = TextView(context).apply {
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-                    maxLines = 1
-                    setPadding(dp(6), dp(2), dp(6), dp(2))
-                    setTextColor(0xFFBFDBFE.toInt())
-                }
-                row.addView(nameView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-                row.addView(
-                    badgeView,
-                    LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        marginStart = dp(8)
-                    },
-                )
-            }
+            val row = makeRow(convertView)
             val nameView = row.getChildAt(0) as TextView
             val badgeView = row.getChildAt(1) as TextView
-            nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-            val selected = if (showingGroups) position == currentGroupIndex else position == selectedPosition
-
-            if (showingGroups) {
-                val group = groups[position]
-                nameView.text = group.first
-                badgeView.text = "${group.second.size} 个频道  ›"
-            } else {
-                val ch = currentChannels[position]
-                val srcIdx = sourceIndexFor(ch)
-                val providerText = buildString {
-                    append(ch.sources[srcIdx].providerGroup)
-                    if (ch.sources.size > 1) append("  ").append(srcIdx + 1).append('/').append(ch.sources.size)
-                }
-                nameView.text = ch.name
-                badgeView.text = providerText
-            }
+            val selected = position == currentGroupIndex
+            nameView.text = groups[position].first
+            badgeView.text = "${groups[position].second.size}"
             nameView.setTextColor(if (selected) Color.WHITE else 0xFFE5E7EB.toInt())
             badgeView.setTextColor(0xFFBFDBFE.toInt())
             badgeView.background = roundBg(0x332563EB, 8)
             row.background = if (selected) roundBg(0x663B82F6, 8) else null
             return row
         }
+    }
+
+    private inner class ChannelAdapter : BaseAdapter() {
+        override fun getCount(): Int = currentChannels.size
+        override fun getItem(position: Int): Any = currentChannels[position]
+        override fun getItemId(position: Int): Long = position.toLong()
+
+        override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
+            val row = makeRow(convertView)
+            val nameView = row.getChildAt(0) as TextView
+            val badgeView = row.getChildAt(1) as TextView
+            val ch = currentChannels[position]
+            val srcIdx = sourceIndexFor(ch)
+            val providerText = buildString {
+                append(ch.sources[srcIdx].providerGroup)
+                if (ch.sources.size > 1) append("  ").append(srcIdx + 1).append('/').append(ch.sources.size)
+            }
+            val selected = position == selectedPosition
+            nameView.text = ch.name
+            nameView.setTextColor(if (selected) Color.WHITE else 0xFFE5E7EB.toInt())
+            badgeView.text = providerText
+            badgeView.setTextColor(0xFFBFDBFE.toInt())
+            badgeView.background = roundBg(0x332563EB, 8)
+            row.background = if (selected) roundBg(0x663B82F6, 8) else null
+            return row
+        }
+    }
+
+    private fun makeRow(convertView: View?): LinearLayout {
+        val row = if (convertView is LinearLayout) convertView else LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(10), dp(9), dp(8), dp(9))
+            minimumHeight = dp(46)
+        }
+        while (row.childCount < 2) {
+            val nameView = TextView(context).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            val badgeView = TextView(context).apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+                maxLines = 1
+                setPadding(dp(6), dp(2), dp(6), dp(2))
+            }
+            row.addView(nameView, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.addView(
+                badgeView,
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = dp(8)
+                },
+            )
+        }
+        (row.getChildAt(0) as TextView).setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+        return row
     }
 
     private fun roundBg(color: Int, radiusDp: Int): GradientDrawable =

@@ -4,11 +4,14 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
+import android.widget.TextView
 import android.widget.Toast
 import android.widget.VideoView
 import com.clearotttv.tv.api.ApiForegroundService
@@ -27,6 +30,9 @@ class MainActivity : Activity() {
     private lateinit var root: FrameLayout
     private lateinit var overlay: ChannelOverlayView
     private lateinit var remoteKeys: RemoteKeyDispatcher
+    private lateinit var channelBanner: TextView
+    private val bannerHandler = Handler(Looper.getMainLooper())
+    private val hideBanner = Runnable { channelBanner.visibility = View.GONE }
     private var exitDialog: AlertDialog? = null
     private var downInOverlay = false
     private var overlayVisibleAtDown = false
@@ -49,7 +55,23 @@ class MainActivity : Activity() {
         root = findViewById(R.id.root)
         overlay = ChannelOverlayView(this)
         root.addView(overlay, FrameLayout.LayoutParams(dp(400), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START))
-        overlay.onPlay = { channel, sourceIndex -> playEntry(channel.sources[sourceIndex]) }
+        channelBanner = TextView(this).apply {
+            gravity = Gravity.CENTER
+            setTextColor(0xFFFFFFFF.toInt())
+            textSize = 17f
+            setBackgroundColor(0xCC000000.toInt())
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            visibility = View.GONE
+        }
+        root.addView(channelBanner, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM,
+        ))
+        overlay.onPlay = { channel, sourceIndex ->
+            playEntry(channel.sources[sourceIndex])
+            showChannelBanner(channel.name, channel.sources[sourceIndex].providerGroup)
+        }
         overlay.onItemClicked = { hideOverlay() }
         remoteKeys = RemoteKeyDispatcher(
             overlay = overlay,
@@ -93,6 +115,13 @@ class MainActivity : Activity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (exitDialog?.isShowing == true) return super.dispatchKeyEvent(event)
         return remoteKeys.dispatch(event) { super.dispatchKeyEvent(it) }
+    }
+
+    private fun showChannelBanner(name: String, source: String) {
+        channelBanner.text = "$name  ·  $source"
+        channelBanner.visibility = View.VISIBLE
+        bannerHandler.removeCallbacks(hideBanner)
+        bannerHandler.postDelayed(hideBanner, 2500)
     }
 
     private fun confirmExit() {
@@ -147,6 +176,7 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         remoteKeys.cancelLongPress()
+        bannerHandler.removeCallbacks(hideBanner)
         exitDialog?.dismiss()
         exitDialog = null
         videoView.stopPlayback()

@@ -82,11 +82,11 @@ internal class RemoteKeyDispatcher(
                 true
             }
             KeyEvent.KEYCODE_DPAD_LEFT -> {
-                if (!visible || !overlay.isShowingGroups()) onSourceSwitch(-1)
+                if (!visible || !overlay.groupHasFocus()) onSourceSwitch(-1)
                 true
             }
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                if (!visible || !overlay.isShowingGroups()) onSourceSwitch(1)
+                if (!visible || !overlay.groupHasFocus()) onSourceSwitch(1)
                 true
             }
             KeyEvent.KEYCODE_DPAD_CENTER,
@@ -139,7 +139,7 @@ internal class RemoteKeyDispatcher(
                 consumedDowns.add(code)
                 when {
                     !visible -> onExit()
-                    overlay.isShowingGroups() -> onHideMenu()
+                    overlay.groupHasFocus() -> onHideMenu()
                     else -> overlay.collapseToGroups()
                 }
                 true
