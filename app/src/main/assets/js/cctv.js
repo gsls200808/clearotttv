@@ -493,11 +493,9 @@
     return buf;
   }
 
-  window.__define('cctv_decrypt', function (b64) {
-    var src = window.__base64ToBytes(b64);
+  window.__define('cctv_decrypt', function (src) {
     return getContext().then(function (ctx) {
-      var out = decryptSegment(ctx, src);
-      return window.__bytesToBase64(out);
+      return decryptSegment(ctx, src);
     });
   });
 })();

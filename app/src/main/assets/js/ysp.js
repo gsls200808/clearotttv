@@ -480,17 +480,15 @@
     }).join('&');
   });
 
-  window.__define('ysp_cmg_decrypt', function (b64) {
-    var bytes = window.__base64ToBytes(b64);
+  window.__define('ysp_cmg_decrypt', function (bytes) {
     return initCmg().then(function () {
       try {
-        var out = decryptTsSegment(bytes);
-        return window.__bytesToBase64(out);
+        return decryptTsSegment(bytes);
       } catch (e) {
-        return b64;
+        return bytes;
       }
     }).catch(function () {
-      return b64;
+      return bytes;
     });
   });
 })();

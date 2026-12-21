@@ -73,7 +73,7 @@ class YspProvider : TvProvider {
             Ch("600152138", "2050898603", "新疆卫视"),
         )
 
-        val CHANNELS = SOURCE.map { TvChannel("ysp", it.pid, it.name, "央视网") }
+        val CHANNELS = SOURCE.map { TvChannel("ysp", it.pid, it.name, "央视频") }
 
         private const val UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
@@ -427,9 +427,9 @@ class YspProvider : TvProvider {
             if (res.status !in 200..299) throw RuntimeException("upstream segment ${res.status}")
             val body = decryptSegment(res.body)
             segmentCache[url] = CacheEntry(body, now + 120000L)
-            if (segmentCache.size > 4) {
+            if (segmentCache.size > 3) {
                 val it = segmentCache.entries.iterator()
-                while (it.hasNext() && segmentCache.size > 4) {
+                while (it.hasNext() && segmentCache.size > 3) {
                     it.next()
                     it.remove()
                 }
@@ -441,13 +441,8 @@ class YspProvider : TvProvider {
 
     private fun decryptSegment(buf: ByteArray): ByteArray {
         return try {
-            val b64 = HttpUtil.b64Encode(buf)
-            val outB64 = JsRuntime.call(
-                "ysp_cmg_decrypt",
-                JSONArray().put(b64).toString(),
-                30000L,
-            )
-            if (outB64.isEmpty()) buf else HttpUtil.b64Decode(outB64)
+            val out = JsRuntime.callBytes("ysp_cmg_decrypt", buf, 45000L)
+            if (out.isEmpty()) buf else out
         } catch (e: Exception) {
             buf
         }

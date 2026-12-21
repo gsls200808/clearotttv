@@ -208,11 +208,8 @@ object ChannelCatalog {
         }
     }
 
-    private fun providerOf(raw: String): String = when {
-        raw.startsWith("咪咕") -> "咪咕"
-        raw == "央视频" -> "央视网"
-        else -> raw
-    }
+    private fun providerOf(raw: String): String =
+        if (raw.startsWith("咪咕")) "咪咕" else raw
 
     private fun normalize(module: String, rawName: String): Pair<String, String?> {
         val raw = rawName.trim().replace('（', '(').replace('）', ')')

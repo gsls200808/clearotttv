@@ -225,20 +225,15 @@ class CctvProvider : TvProvider {
             if (res.status !in 200..299) throw RuntimeException("upstream segment ${res.status}")
             var out = res.body
             if (out.size >= 188 && out[0].toInt() == 0x47) {
-                val b64 = HttpUtil.b64Encode(out)
-                val decryptedB64 = JsRuntime.call(
-                    "cctv_decrypt",
-                    JSONArray(listOf(b64)).toString(),
-                    120000L,
-                )
-                out = HttpUtil.b64Decode(decryptedB64)
+                val decrypted = JsRuntime.callBytes("cctv_decrypt", out, 120000L)
+                if (decrypted.isNotEmpty()) out = decrypted
             }
             segmentCache[url] = SegEntry(out, now + 120000L)
-            if (segmentCache.size > 40) {
+            if (segmentCache.size > 4) {
                 val it = segmentCache.entries.iterator()
-                while (it.hasNext() && segmentCache.size > 40) {
+                while (it.hasNext() && segmentCache.size > 4) {
                     val e = it.next()
-                    if (e.value.exp <= now || segmentCache.size > 40) it.remove()
+                    if (e.value.exp <= now || segmentCache.size > 4) it.remove()
                 }
             }
             out

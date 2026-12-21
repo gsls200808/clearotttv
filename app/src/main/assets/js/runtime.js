@@ -91,6 +91,35 @@
     });
   };
 
+  window.__invokeBytes = function (id, fn, len) {
+    var nativeBridge = window.AndroidBridge;
+    Promise.resolve().then(function () {
+      var impl = handlers[fn];
+      if (!impl) throw new Error('unknown handler: ' + fn);
+      var input = new Uint8Array(len);
+      var step = 0x8000;
+      for (var off = 0; off < len; off += step) {
+        var n = Math.min(step, len - off);
+        var part = window.__base64ToBytes(nativeBridge.getBytesChunk(id, off, n));
+        input.set(part, off);
+      }
+      return impl(input);
+    }).then(function (res) {
+      if (!(res && typeof res.length === 'number')) {
+        throw new Error('handler did not return bytes');
+      }
+      var step = 0x8000;
+      for (var off = 0; off < res.length; off += step) {
+        var sub = res.subarray(off, Math.min(off + step, res.length));
+        nativeBridge.putBytesChunk(id, off, window.__bytesToBase64(sub));
+      }
+      nativeBridge.onBytesResult(id, true, '');
+    }, function (err) {
+      var msg = err && err.stack ? String(err.stack) : String(err);
+      try { nativeBridge.onBytesResult(id, false, msg); } catch (e) { /* ignore */ }
+    });
+  };
+
   var readyNotified = false;
   function notifyReady() {
     if (readyNotified) return;

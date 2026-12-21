@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Base64
 import android.view.ContextThemeWrapper
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -28,8 +29,17 @@ object JsRuntime {
         @Volatile var error: String? = null
     }
 
+    private class BytePending(inputSize: Int) {
+        val latch = CountDownLatch(1)
+        var out = ByteArray(inputSize)
+        var maxEnd = 0
+        @Volatile var error: String? = null
+    }
+
     private val mainHandler = Handler(Looper.getMainLooper())
     private val pending = ConcurrentHashMap<String, Pending>()
+    private val bytePending = ConcurrentHashMap<String, BytePending>()
+    private val byteInputs = ConcurrentHashMap<String, ByteArray>()
     private val ids = AtomicLong(0)
     @Volatile private var webView: WebView? = null
     @Volatile private var initError: String? = null
@@ -124,6 +134,90 @@ object JsRuntime {
             val p = pending.remove(id) ?: return
             if (ok) p.result = payload else p.error = payload
             p.latch.countDown()
+        }
+
+        @JavascriptInterface
+        fun getBytesChunk(id: String, offset: Int, len: Int): String {
+            val input = byteInputs[id] ?: return ""
+            if (offset < 0 || len <= 0 || offset >= input.size) return ""
+            val n = minOf(len, input.size - offset)
+            return Base64.encodeToString(input, offset, n, Base64.NO_WRAP)
+        }
+
+        @JavascriptInterface
+        fun putBytesChunk(id: String, offset: Int, b64: String): Boolean {
+            val p = bytePending[id] ?: return false
+            val bytes = try {
+                Base64.decode(b64, Base64.DEFAULT)
+            } catch (e: Exception) {
+                return false
+            }
+            synchronized(p) {
+                val end = offset + bytes.size
+                if (offset < 0) return false
+                if (end > p.out.size) {
+                    var newSize = maxOf(p.out.size * 2, 1024)
+                    while (newSize < end) newSize *= 2
+                    p.out = p.out.copyOf(newSize)
+                }
+                System.arraycopy(bytes, 0, p.out, offset, bytes.size)
+                if (end > p.maxEnd) p.maxEnd = end
+            }
+            return true
+        }
+
+        @JavascriptInterface
+        fun onBytesResult(id: String, ok: Boolean, payload: String) {
+            val p = bytePending[id] ?: return
+            if (!ok) p.error = payload
+            p.latch.countDown()
+        }
+    }
+
+    /**
+     * 以分块方式在原生层与 JS 之间传递二进制数据，避免构造数 MB 的 base64/JSON 字符串导致 OOM。
+     */
+    fun callBytes(handler: String, input: ByteArray, timeoutMs: Long = 60000L): ByteArray {
+        ensureInit()
+        val id = "b${ids.incrementAndGet()}"
+        val p = BytePending(input.size)
+        bytePending[id] = p
+        byteInputs[id] = input
+        try {
+            val code = "window.__invokeBytes(${JSONObject.quote(id)}, ${JSONObject.quote(handler)}, ${input.size});"
+            val posted = CountDownLatch(1)
+            mainHandler.post {
+                val wv = webView
+                if (wv == null) {
+                    p.error = "WebView not initialized"
+                    p.latch.countDown()
+                } else {
+                    try {
+                        if (Build.VERSION.SDK_INT >= 19) {
+                            wv.evaluateJavascript(code, null)
+                        } else {
+                            wv.loadUrl("javascript:$code")
+                        }
+                    } catch (e: Throwable) {
+                        p.error = e.message ?: e.javaClass.simpleName
+                        p.latch.countDown()
+                    }
+                }
+                posted.countDown()
+            }
+            if (!posted.await(15, TimeUnit.SECONDS)) {
+                throw RuntimeException("JS dispatch timeout: $handler")
+            }
+            if (!p.latch.await(timeoutMs, TimeUnit.MILLISECONDS)) {
+                throw RuntimeException("JS bytes call timeout: $handler")
+            }
+            p.error?.let { throw RuntimeException("JS error($handler): $it") }
+            synchronized(p) {
+                return if (p.maxEnd == p.out.size) p.out else p.out.copyOf(p.maxEnd)
+            }
+        } finally {
+            bytePending.remove(id)
+            byteInputs.remove(id)
         }
     }
 
