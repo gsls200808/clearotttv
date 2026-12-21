@@ -145,6 +145,7 @@
   var cmgReady = null;
   var cmgMod = null;
   var vmpTag = '';
+  var diagCount = 0;
 
   function initCmg() {
     if (cmgReady) return cmgReady;
@@ -249,6 +250,10 @@
           if (fn) fn(tagPtr, dataPtr, data.length, extraLen);
         }
         var outLen = mod._CMG_jsdecLive8(tagPtr, dataPtr, data.length, extraLen);
+        if (diagCount < 24) {
+          diagCount++;
+          console.log('YSPDIAG len=' + data.length + ' ptr=' + dataPtr + ' tagPtr=' + tagPtr + ' tag=' + vmpTag + ' outLen=' + outLen);
+        }
         if (outLen <= 0) return data;
         return new Uint8Array(mod.HEAPU8.subarray(dataPtr, dataPtr + outLen));
       } finally {
@@ -432,7 +437,13 @@
         var out = decryptNal(input);
         if (out.length === 0) continue;
         var available = nextScPos - nal.start;
-        if (out.length > available) continue;
+        if (out.length > available) {
+          if (diagCount < 24) {
+            diagCount++;
+            console.log('YSPDIAG skip big out=' + out.length + ' avail=' + available);
+          }
+          continue;
+        }
         flat.set(out, nal.start);
         if (out.length < end - nal.start) flat.fill(0, nal.start + out.length, end);
       }

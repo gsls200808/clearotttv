@@ -427,11 +427,11 @@ class YspProvider : TvProvider {
             if (res.status !in 200..299) throw RuntimeException("upstream segment ${res.status}")
             val body = decryptSegment(res.body)
             segmentCache[url] = CacheEntry(body, now + 120000L)
-            if (segmentCache.size > 40) {
+            if (segmentCache.size > 4) {
                 val it = segmentCache.entries.iterator()
-                while (it.hasNext() && segmentCache.size > 40) {
-                    val e = it.next()
-                    if (e.value.exp <= now || segmentCache.size > 40) it.remove()
+                while (it.hasNext() && segmentCache.size > 4) {
+                    it.next()
+                    it.remove()
                 }
             }
             body
