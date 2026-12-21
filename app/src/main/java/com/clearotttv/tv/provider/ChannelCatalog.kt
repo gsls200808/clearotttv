@@ -15,7 +15,13 @@ object ChannelCatalog {
         val group: String,
         val epgId: String?,
         val providerGroup: String,
+        val width: Int = 0,
+        val height: Int = 0,
+        val bitrateKbps: Int = 0,
     )
+
+    /** 流质量（宽度、高度、平均码率 kbps），同频道名来源按分辨率、码率从高到低排序 */
+    private data class Quality(val width: Int, val height: Int, val bitrateKbps: Int)
 
     /** 同一频道名聚合多个来源，界面只显示一项，左右切换来源 */
     data class MergedChannel(
@@ -46,6 +52,39 @@ object ChannelCatalog {
         "cctv", "migu", "ysp", "xuexi", "gdtv", "jstv", "cztv", "jxntv", "fjtv",
         "sztv", "kankan", "hn", "fhx", "xhnc", "hndj", "qtv", "ady",
     )
+
+    // 各源默认质量（按实际播放分片抽样实测），同频道名时高分辨率/高码率来源排前面
+    private val MODULE_QUALITY = mapOf(
+        "ysp" to Quality(1920, 1080, 3300),
+        "jstv" to Quality(1920, 1080, 2500),
+        "kankan" to Quality(1920, 1080, 2300),
+        "sztv" to Quality(1920, 1080, 2250),
+        "cztv" to Quality(1920, 1080, 1050),
+        "gdtv" to Quality(1280, 720, 1600),
+        "cctv" to Quality(1280, 720, 1400),
+        "ady" to Quality(1280, 720, 1100),
+        "qtv" to Quality(1280, 720, 1150),
+        "jxntv" to Quality(1280, 720, 900),
+        "xhnc" to Quality(1280, 720, 260),
+        "xuexi" to Quality(720, 576, 1200),
+        "hndj" to Quality(720, 480, 1000),
+        "migu" to Quality(854, 480, 900),
+        "fhx" to Quality(854, 480, 650),
+        "hn" to Quality(640, 360, 450),
+        "fjtv" to Quality(640, 360, 370),
+    )
+
+    // 频道级实测覆盖（低清晰度或 4K 等与源默认值不同的频道）
+    private val ENTRY_QUALITY = mapOf(
+        "cctv:cctv3" to Quality(960, 540, 1100),
+        "cctv:cctv6" to Quality(960, 540, 1150),
+        "cctv:cctv8" to Quality(960, 540, 700),
+        "kankan:2" to Quality(1280, 720, 1200),
+        "sztv:szws4k" to Quality(3840, 2160, 3500),
+    )
+
+    private fun qualityOf(module: String, vodId: String): Quality =
+        ENTRY_QUALITY["$module:$vodId"] ?: MODULE_QUALITY[module] ?: Quality(0, 0, 0)
 
     private const val LOGO_BASE = "https://gcore.jsdelivr.net/gh/taksssss/tv/icon/"
     private val CCTV_NAMES = mapOf(
@@ -204,7 +243,11 @@ object ChannelCatalog {
         return all.map { ch ->
             val (canonical, epg) = normalize(ch.module, ch.name)
             val group = groupOf(ch, canonical)
-            Entry(ch.module, ch.vodId, ch.name, canonical, group, epg, providerOf(ch.group))
+            val q = qualityOf(ch.module, ch.vodId)
+            Entry(
+                ch.module, ch.vodId, ch.name, canonical, group, epg, providerOf(ch.group),
+                q.width, q.height, q.bitrateKbps,
+            )
         }
     }
 
@@ -354,22 +397,28 @@ object ChannelCatalog {
         return 100
     }
 
+    /** 同频道名来源排序：分辨率高优先，其次码率高，最后沿用源优先级 */
+    private fun withQualityOrder(primary: Comparator<Entry>): Comparator<Entry> =
+        primary
+            .thenByDescending { it.height }
+            .thenByDescending { it.width }
+            .thenByDescending { it.bitrateKbps }
+            .thenBy { moduleRank(it.module) }
+            .thenBy { it.vodId }
+
     private fun sortGroup(group: String, list: List<Entry>): List<Entry> = when (group) {
         GROUP_CCTV -> list.sortedWith(
-            compareBy<Entry> { cctvRank(it.name) }.thenBy { it.name }
-                .thenBy { moduleRank(it.module) }.thenBy { it.vodId }
+            withQualityOrder(compareBy<Entry> { cctvRank(it.name) }.thenBy { it.name })
         )
         GROUP_WS -> list.sortedWith(
-            compareBy<Entry> { SATELLITE_RANK[it.name] ?: 999 }.thenBy { it.name }
-                .thenBy { moduleRank(it.module) }.thenBy { it.vodId }
+            withQualityOrder(
+                compareBy<Entry> { SATELLITE_RANK[it.name] ?: 999 }.thenBy { it.name }
+            )
         )
         GROUP_EDU -> list.sortedWith(
-            compareBy<Entry> { eduRank(it.name) }.thenBy { it.name }
-                .thenBy { moduleRank(it.module) }.thenBy { it.vodId }
+            withQualityOrder(compareBy<Entry> { eduRank(it.name) }.thenBy { it.name })
         )
-        else -> list.sortedWith(
-            compareBy<Entry> { it.name }.thenBy { moduleRank(it.module) }.thenBy { it.vodId }
-        )
+        else -> list.sortedWith(withQualityOrder(compareBy<Entry> { it.name }))
     }
 
     private fun parseGroups(groupsParam: String?): List<String> {
