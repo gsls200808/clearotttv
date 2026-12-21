@@ -73,7 +73,7 @@ class YspProvider : TvProvider {
             Ch("600152138", "2050898603", "新疆卫视"),
         )
 
-        val CHANNELS = SOURCE.map { TvChannel("ysp", it.pid, it.name, "央视频") }
+        val CHANNELS = SOURCE.map { TvChannel("ysp", it.pid, it.name, "央视网") }
 
         private const val UA =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +

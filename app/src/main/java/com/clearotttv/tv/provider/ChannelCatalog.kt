@@ -17,6 +17,13 @@ object ChannelCatalog {
         val providerGroup: String,
     )
 
+    /** 同一频道名聚合多个来源，界面只显示一项，左右切换来源 */
+    data class MergedChannel(
+        val name: String,
+        val group: String,
+        val sources: List<Entry>,
+    )
+
     private const val GROUP_CCTV = "央视"
     private const val GROUP_WS = "卫视"
     private const val GROUP_EDU = "教育"
@@ -197,8 +204,14 @@ object ChannelCatalog {
         return all.map { ch ->
             val (canonical, epg) = normalize(ch.module, ch.name)
             val group = groupOf(ch, canonical)
-            Entry(ch.module, ch.vodId, ch.name, canonical, group, epg, ch.group)
+            Entry(ch.module, ch.vodId, ch.name, canonical, group, epg, providerOf(ch.group))
         }
+    }
+
+    private fun providerOf(raw: String): String = when {
+        raw.startsWith("咪咕") -> "咪咕"
+        raw == "央视频" -> "央视网"
+        else -> raw
     }
 
     private fun normalize(module: String, rawName: String): Pair<String, String?> {
@@ -388,6 +401,20 @@ object ChannelCatalog {
         return out
     }
 
+    /** 按分组聚合，同名频道合并为一个条目并保留排序后的来源列表 */
+    fun mergedByGroup(): List<Pair<String, List<MergedChannel>>> {
+        val out = ArrayList<Pair<String, List<MergedChannel>>>()
+        for (group in GROUP_ORDER) {
+            val sorted = sortGroup(group, entries.filter { it.group == group })
+            if (sorted.isEmpty()) continue
+            val byName = LinkedHashMap<String, MutableList<Entry>>()
+            for (e in sorted) byName.getOrPut(e.name) { ArrayList() }.add(e)
+            val merged = byName.map { (name, sources) -> MergedChannel(name, group, sources) }
+            out.add(group to merged)
+        }
+        return out
+    }
+
     /** 生成 m3u：groups 可指定分组顺序，默认按 央视/卫视/教育/数字付费/各省/电影/电视剧/少儿/其它 */
     fun buildM3u(baseUrl: String, groupsParam: String?): String {
         val sb = StringBuilder("#EXTM3U\n")
@@ -402,7 +429,8 @@ object ChannelCatalog {
                         LOGO_BASE + URLEncoder.encode(epg, "UTF-8").replace("+", "%20")
                     )).append('"')
                 }
-                sb.append(" group-title=\"").append(escapeAttr(group)).append("\",")
+                sb.append(" group-title=\"").append(escapeAttr(group)).append('"')
+                    .append(" provider=\"").append(escapeAttr(e.providerGroup)).append("\",")
                     .append(e.name).append('\n').append(channelUrl(baseUrl, e)).append('\n')
             }
         }
@@ -422,6 +450,7 @@ object ChannelCatalog {
                 put("rawName", e.rawName)
                 put("group", e.group)
                 put("providerGroup", e.providerGroup)
+                put("provider", e.providerGroup)
                 put("epgId", e.epgId ?: JSONObject.NULL)
                 put("url", channelUrl(baseUrl, e))
             })

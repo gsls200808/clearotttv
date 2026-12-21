@@ -9,7 +9,7 @@
   function getP83Module() {
     if (!p83ModulePromise) {
       p83ModulePromise = window.__loadBuffer('migu/p83.wasm').then(function (bytes) {
-        return new WebAssembly.Module(bytes);
+        return WebAssembly.compile(bytes);
       });
     }
     return p83ModulePromise;
@@ -17,7 +17,7 @@
   function getGatewayModule() {
     if (!gatewayModulePromise) {
       gatewayModulePromise = window.__loadBuffer('migu/gateway-crypto.wasm').then(function (bytes) {
-        return new WebAssembly.Module(bytes);
+        return WebAssembly.compile(bytes);
       });
     }
     return gatewayModulePromise;
@@ -25,7 +25,7 @@
   function getMgprtclModule() {
     if (!mgprtclModulePromise) {
       mgprtclModulePromise = window.__loadBuffer('migu/mgprtcl.wasm').then(function (bytes) {
-        return new WebAssembly.Module(bytes);
+        return WebAssembly.compile(bytes);
       });
     }
     return mgprtclModulePromise;

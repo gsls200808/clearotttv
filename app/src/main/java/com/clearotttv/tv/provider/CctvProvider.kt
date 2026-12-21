@@ -32,7 +32,7 @@ class CctvProvider : TvProvider {
             arrayOf("cctvamerica", "CCTV-4 中文国际（美）"),
         )
 
-        val CHANNELS = SOURCE.map { TvChannel("cctv", it[0], it[1], "央视频") }
+        val CHANNELS = SOURCE.map { TvChannel("cctv", it[0], it[1], "央视网") }
         private val VOD_MAP = SOURCE.associate { it[0] to it[0] }
 
         private const val AUTH_SECRET = "a4220a71b31746908fa3e7fdd7a6852a"
