@@ -258,4 +258,32 @@ object JsRuntime {
         p.error?.let { throw RuntimeException("JS error($handler): $it") }
         return p.result ?: ""
     }
+
+    /** 直接执行诊断脚本，不走 __invoke handler */
+    fun evaluate(script: String, timeoutMs: Long = 5000L): String {
+        ensureInit()
+        val result = arrayOf<String?>(null)
+        val done = CountDownLatch(1)
+        val posted = CountDownLatch(1)
+        mainHandler.post {
+            val wv = webView
+            if (wv == null) {
+                done.countDown()
+            } else {
+                try {
+                    wv.evaluateJavascript(script) { value ->
+                        result[0] = value
+                        done.countDown()
+                    }
+                } catch (e: Throwable) {
+                    result[0] = "error: ${e.message ?: e.javaClass.simpleName}"
+                    done.countDown()
+                }
+            }
+            posted.countDown()
+        }
+        if (!posted.await(10, TimeUnit.SECONDS)) throw RuntimeException("JS eval dispatch timeout")
+        if (!done.await(timeoutMs, TimeUnit.MILLISECONDS)) throw RuntimeException("JS eval timeout")
+        return result[0] ?: ""
+    }
 }

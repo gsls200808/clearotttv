@@ -45,6 +45,7 @@ internal class RemoteKeyDispatcher(
     private val onSourceSwitch: (Int) -> Unit,
     private val onToggleMenu: () -> Unit,
     private val onHideMenu: () -> Unit,
+    private val onToggleSystemMenu: () -> Unit,
     private val onExit: () -> Unit,
 ) {
     private val pager = LongPressPager { delta -> overlay.stepChannel(delta) }
@@ -95,7 +96,11 @@ internal class RemoteKeyDispatcher(
                 if (visible) overlay.confirmFocused() else onToggleMenu()
                 true
             }
-            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> {
+            KeyEvent.KEYCODE_MENU -> {
+                onToggleSystemMenu()
+                true
+            }
+            KeyEvent.KEYCODE_INFO -> {
                 onToggleMenu()
                 true
             }

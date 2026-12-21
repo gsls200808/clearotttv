@@ -18,6 +18,7 @@ import com.clearotttv.tv.api.ApiForegroundService
 import com.clearotttv.tv.provider.ChannelCatalog
 import com.clearotttv.tv.ui.ChannelOverlayView
 import com.clearotttv.tv.ui.RemoteKeyDispatcher
+import com.clearotttv.tv.ui.SystemMenuView
 import java.net.URLEncoder
 import kotlin.math.abs
 
@@ -31,6 +32,7 @@ class MainActivity : Activity() {
     private lateinit var overlay: ChannelOverlayView
     private lateinit var remoteKeys: RemoteKeyDispatcher
     private lateinit var channelBanner: TextView
+    private lateinit var systemMenu: SystemMenuView
     private val bannerHandler = Handler(Looper.getMainLooper())
     private val hideBanner = Runnable { channelBanner.visibility = View.GONE }
     private var exitDialog: AlertDialog? = null
@@ -68,6 +70,15 @@ class MainActivity : Activity() {
             FrameLayout.LayoutParams.WRAP_CONTENT,
             Gravity.BOTTOM,
         ))
+        systemMenu = SystemMenuView(this).apply {
+            onClose = { hideSystemMenu() }
+            visibility = View.GONE
+        }
+        root.addView(systemMenu, FrameLayout.LayoutParams(
+            dp(320),
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            Gravity.END,
+        ))
         overlay.onPlay = { channel, sourceIndex ->
             playEntry(channel.sources[sourceIndex])
             showChannelBanner(channel.name, channel.sources[sourceIndex].providerGroup)
@@ -78,6 +89,7 @@ class MainActivity : Activity() {
             onSourceSwitch = { delta -> changeSource(delta) },
             onToggleMenu = { toggleMenu() },
             onHideMenu = { hideOverlay() },
+            onToggleSystemMenu = { toggleSystemMenu() },
             onExit = { confirmExit() },
         )
 
@@ -113,6 +125,15 @@ class MainActivity : Activity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (systemMenu.visibility == View.VISIBLE) {
+            if (event.action == KeyEvent.ACTION_DOWN &&
+                (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_MENU)
+            ) {
+                hideSystemMenu()
+                return true
+            }
+            return super.dispatchKeyEvent(event)
+        }
         if (exitDialog?.isShowing == true) return super.dispatchKeyEvent(event)
         return remoteKeys.dispatch(event) { super.dispatchKeyEvent(it) }
     }
@@ -137,7 +158,26 @@ class MainActivity : Activity() {
     }
 
     private fun toggleMenu() {
-        if (overlay.visibility == View.VISIBLE) hideOverlay() else showGroupMenu()
+        if (overlay.visibility == View.VISIBLE) {
+            hideOverlay()
+        } else {
+            hideSystemMenu()
+            showGroupMenu()
+        }
+    }
+
+    private fun toggleSystemMenu() {
+        if (systemMenu.visibility == View.VISIBLE) {
+            hideSystemMenu()
+        } else {
+            hideOverlay()
+            systemMenu.visibility = View.VISIBLE
+            systemMenu.focusList()
+        }
+    }
+
+    private fun hideSystemMenu() {
+        systemMenu.visibility = View.GONE
     }
 
     private fun showGroupMenu() {
