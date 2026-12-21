@@ -11,6 +11,7 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.AdapterView
 import android.widget.BaseAdapter
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -29,6 +30,7 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
     var onClose: (() -> Unit)? = null
 
     private val items = arrayOf("诊断功能", "系统信息", "软件版本信息", "关闭菜单")
+    private var selectedItem = 0
     private val handler = Handler(Looper.getMainLooper())
     private val detailView = TextView(context).apply {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -66,20 +68,31 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
             selector = ColorDrawable(Color.TRANSPARENT)
             isFocusable = true
             isFocusableInTouchMode = true
-            adapter = object : BaseAdapter() {
+            val menuAdapter = object : BaseAdapter() {
                 override fun getCount(): Int = items.size
                 override fun getItem(position: Int): Any = items[position]
                 override fun getItemId(position: Int): Long = position.toLong()
                 override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View {
                     val tv = (convertView as? TextView) ?: TextView(context).apply {
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-                        setTextColor(0xFFE5E7EB.toInt())
                         setPadding(dp(12), dp(10), dp(12), dp(10))
                     }
+                    val selected = position == selectedItem
                     tv.text = items[position]
-                    tv.background = roundBg(0x33FFFFFF, 8)
+                    tv.setTextColor(if (selected) Color.WHITE else 0xFFE5E7EB.toInt())
+                    tv.background = roundBg(if (selected) 0x663B82F6 else 0x22FFFFFF, 8)
                     return tv
                 }
+            }
+            adapter = menuAdapter
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    if (position == selectedItem) return
+                    selectedItem = position
+                    menuAdapter.notifyDataSetChanged()
+                }
+
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
             }
             setOnItemClickListener { _, _, position, _ ->
                 when (position) {

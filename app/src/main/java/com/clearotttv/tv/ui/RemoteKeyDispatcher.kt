@@ -92,8 +92,11 @@ internal class RemoteKeyDispatcher(
                 true
             }
             KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                // 菜单展开期间禁用左右切换 source；仅无菜单时切源
-                if (!visible) onSourceSwitch(1)
+                if (!visible) {
+                    onSourceSwitch(1)
+                } else if (overlay.groupHasFocus()) {
+                    overlay.expandCurrentGroup()
+                }
                 true
             }
             KeyEvent.KEYCODE_DPAD_CENTER,

@@ -137,7 +137,8 @@ object Diagnostics {
                 val strong = ssl.supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }
                 if (strong.isNotEmpty()) ssl.enabledProtocols = strong.toTypedArray()
                 ssl.startHandshake()
-                "正常：${ssl.session.protocol} / ${ssl.session.cipherSuite}"
+                val note = AdyTrust.lastFallback.let { if (it.isEmpty()) "" else "\n已按域名放行：$it" }
+                "正常：${ssl.session.protocol} / ${ssl.session.cipherSuite}$note"
             } finally {
                 try { ssl.close() } catch (ignore: Exception) {}
             }

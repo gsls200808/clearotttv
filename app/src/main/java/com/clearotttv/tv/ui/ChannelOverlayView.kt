@@ -28,6 +28,7 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
     private val rememberSource = HashMap<String, Int>()
     private val groupList: ListView
     private val channelList: ListView
+    private val groupParams: LinearLayout.LayoutParams
     private val groupAdapter = GroupAdapter()
     private val channelAdapter = ChannelAdapter()
     private var currentGroupIndex = 0
@@ -95,8 +96,10 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
                 }
             }
         }
-        addView(groupList, LinearLayout.LayoutParams(dp(150), ViewGroup.LayoutParams.MATCH_PARENT))
+        groupParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        addView(groupList, groupParams)
         addView(channelList, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+        channelList.visibility = View.GONE
 
         groupList.adapter = groupAdapter
         channelList.adapter = channelAdapter
@@ -136,12 +139,18 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
     }
 
     fun focusGroupList() {
+        channelList.visibility = View.GONE
+        groupParams.width = ViewGroup.LayoutParams.MATCH_PARENT
+        groupList.layoutParams = groupParams
         groupList.requestFocus()
         setGroupSelectionSilently(currentGroupIndex)
         setChannelSelectionSilently(selectedPosition)
     }
 
     fun focusChannelList() {
+        channelList.visibility = View.VISIBLE
+        groupParams.width = dp(150)
+        groupList.layoutParams = groupParams
         channelList.requestFocus()
         setChannelSelectionSilently(selectedPosition)
     }
@@ -173,6 +182,11 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
         loadGroup(index, false)
         refresh()
         focusChannelList()
+    }
+
+    /** 分组列按右键展开当前组频道 */
+    fun expandCurrentGroup() {
+        expandGroup(currentGroupIndex)
     }
 
     fun collapseToGroups() {
