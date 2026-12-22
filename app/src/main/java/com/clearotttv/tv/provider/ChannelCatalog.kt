@@ -419,13 +419,14 @@ object ChannelCatalog {
             .thenBy { it.vodId }
 
     private fun localLevelRank(group: String, entry: Entry): Int {
-        if (entry.module == "xhnc") return 3
-        if (entry.module in LOCAL_CITY_MODULES ||
-            LOCAL_CITY_KEYWORDS.any { entry.name.startsWith(it) }) return 2
-        if (entry.name.startsWith(group) || entry.module in LOCAL_PROVINCE_MODULES) {
-            return if (SHOPPING_KEYWORDS.any { entry.name.contains(it) }) 1 else 0
+        val base = when {
+            entry.module == "xhnc" -> 4
+            entry.module in LOCAL_CITY_MODULES ||
+                LOCAL_CITY_KEYWORDS.any { entry.name.startsWith(it) } -> 2
+            entry.name.startsWith(group) || entry.module in LOCAL_PROVINCE_MODULES -> 0
+            else -> 4
         }
-        return 3
+        return base + if (SHOPPING_KEYWORDS.any { entry.name.contains(it) }) 1 else 0
     }
 
     private fun sortGroup(group: String, list: List<Entry>): List<Entry> = when (group) {
