@@ -197,7 +197,6 @@ class AppUpdater(context: Context) {
             "x5" -> "clearotttv-x5-"
             "lite" -> "clearotttv-lite-"
             "wasm3" -> "clearotttv-lite-wasm3-"
-            "standard-wasm3" -> "clearotttv-standard-wasm3-"
             else -> "clearotttv-$version-"
         }
         var fallback: ReleaseAsset? = null
@@ -219,7 +218,6 @@ class AppUpdater(context: Context) {
         "x5" -> "clearotttv-x5-$version-$abi.apk"
         "lite" -> "clearotttv-lite-$version-$abi.apk"
         "wasm3" -> "clearotttv-lite-wasm3-$version-$abi.apk"
-        "standard-wasm3" -> "clearotttv-standard-wasm3-$version-$abi.apk"
         else -> "clearotttv-$version-$abi.apk"
     }
 

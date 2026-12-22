@@ -48,7 +48,7 @@ jobs:
           fi
           echo "resolved version=v${version}"
 
-      - name: Assemble release APKs (standard / standardX5 / standardWasm / lite / liteWasm x arm / arm64 / x86)
+      - name: Assemble release APKs (standard / standardX5 / lite / liteWasm x arm / arm64 / x86)
         run: |
           set +e
           gradle --no-daemon assembleRelease 2>&1 | tee /tmp/gradle.log
@@ -72,8 +72,6 @@ jobs:
             abi=$(echo "$base" | grep -oE 'arm64-v8a|armeabi-v7a|x86')
             if [[ "$base" == *liteWasm* || "$base" == *litewasm* ]]; then
               new="clearotttv-lite-wasm3-${VERSION}-${abi}.apk"
-            elif [[ "$base" == *standardWasm* || "$base" == *standardwasm* ]]; then
-              new="clearotttv-standard-wasm3-${VERSION}-${abi}.apk"
             elif [[ "$base" == *lite* ]]; then
               new="clearotttv-lite-${VERSION}-${abi}.apk"
             elif [[ "$base" == *X5* || "$base" == *x5* ]]; then

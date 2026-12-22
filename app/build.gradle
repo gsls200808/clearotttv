@@ -10,8 +10,8 @@ android {
     defaultConfig {
         applicationId "com.clearotttv.tv"
         targetSdk 34
-        versionCode 54
-        versionName "0.2.49"
+        versionCode 55
+        versionName "0.2.50"
         buildConfigField "boolean", "X5_OFFLINE", "false"
         buildConfigField "boolean", "WASM_NATIVE", "false"
     }
@@ -22,7 +22,6 @@ android {
 
     // standard: 安卓 5.0(API 21)+，Media3/ExoPlayer 播放
     // standardX5: 同 standard，内置离线 X5 内核（arm64-v8a / armeabi-v7a），用于 Android 5.x 等无法在线下载内核的设备
-    // standardWasm: 同 standard，内置 wasm3 原生运行时（libclearwasm.so），不依赖 WebView/WASM
     // lite: 安卓 4.3(API 18)+，系统 VideoView 播放，无 AndroidX 依赖
     // liteWasm: 同 lite，内置 wasm3 原生运行时（libclearwasm.so），不依赖 WebView/WASM
     flavorDimensions 'edition'
@@ -37,12 +36,6 @@ android {
             minSdk 21
             buildConfigField "boolean", "X5_OFFLINE", "true"
             buildConfigField "String", "EDITION", "\"x5\""
-        }
-        standardWasm {
-            dimension 'edition'
-            minSdk 21
-            buildConfigField "boolean", "WASM_NATIVE", "true"
-            buildConfigField "String", "EDITION", "\"standard-wasm3\""
         }
         lite {
             dimension 'edition'
@@ -64,13 +57,6 @@ android {
             java.srcDirs = ['src/standard/java']
             res.srcDirs = ['src/standard/res']
             // jniLibs 使用默认的 src/standardX5/jniLibs
-        }
-        // standardWasm 复用 standard 的界面与入口，并打包 wasm3 原生运行时
-        standardWasm {
-            manifest.srcFile 'src/standard/AndroidManifest.xml'
-            java.srcDirs = ['src/standard/java']
-            res.srcDirs = ['src/standard/res']
-            jniLibs.srcDirs = ['src/liteWasm/jniLibs']
         }
         liteWasm {
             manifest.srcFile 'src/lite/AndroidManifest.xml'
@@ -145,10 +131,4 @@ dependencies {
     standardX5Implementation 'androidx.media3:media3-exoplayer:1.2.1'
     standardX5Implementation 'androidx.media3:media3-exoplayer-hls:1.2.1'
     standardX5Implementation 'androidx.media3:media3-ui:1.2.1'
-
-    standardWasmImplementation 'androidx.core:core-ktx:1.12.0'
-    standardWasmImplementation 'androidx.appcompat:appcompat:1.6.1'
-    standardWasmImplementation 'androidx.media3:media3-exoplayer:1.2.1'
-    standardWasmImplementation 'androidx.media3:media3-exoplayer-hls:1.2.1'
-    standardWasmImplementation 'androidx.media3:media3-ui:1.2.1'
 }
