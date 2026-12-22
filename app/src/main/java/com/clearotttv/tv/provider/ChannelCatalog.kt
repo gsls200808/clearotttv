@@ -164,6 +164,7 @@ object ChannelCatalog {
         "kankan:魔都眼" to "上海魔都眼",
         "kankan:新纪实" to "上海新纪实",
         "kankan:五星体育" to "上海五星体育",
+        "kankan:第一财经" to "上海第一财经",
         "hndj:河南卫视频道" to "河南卫视",
         "hndj:河南都市频道" to "河南都市",
         "hndj:河南民生频道" to "河南民生",
@@ -173,6 +174,16 @@ object ChannelCatalog {
         "hn:湖南卫视频道" to "湖南卫视",
     )
     private val KEEP_SUFFIX = setOf("梨园频道", "书画频道", "戏曲频道")
+
+    private val LOCAL_PROVINCE_MODULES = setOf(
+        "gdtv", "jstv", "cztv", "jxntv", "fjtv", "hn", "hndj", "kankan", "fhx",
+    )
+    private val LOCAL_CITY_MODULES = setOf("sztv", "qtv")
+    private val LOCAL_CITY_KEYWORDS = listOf(
+        "大庆", "淄博", "阜阳", "濮阳", "襄阳", "随州", "黄石", "长沙", "岳阳", "株洲",
+        "淮安", "南京", "盐城", "泰州", "连云港", "宿迁", "徐州", "南通", "镇江",
+        "深圳", "青岛", "漳州", "柳州", "玉林", "阿克苏", "儋州",
+    )
 
     private val PAID_KEYWORDS = listOf(
         "风云剧场", "第一剧场", "怀旧剧场", "老故事", "发现之旅", "熊猫频道",
@@ -406,6 +417,14 @@ object ChannelCatalog {
             .thenBy { moduleRank(it.module) }
             .thenBy { it.vodId }
 
+    private fun localLevelRank(group: String, entry: Entry): Int {
+        if (entry.module == "xhnc") return 2
+        if (entry.module in LOCAL_CITY_MODULES ||
+            LOCAL_CITY_KEYWORDS.any { entry.name.startsWith(it) }) return 1
+        if (entry.name.startsWith(group) || entry.module in LOCAL_PROVINCE_MODULES) return 0
+        return 2
+    }
+
     private fun sortGroup(group: String, list: List<Entry>): List<Entry> = when (group) {
         GROUP_CCTV -> list.sortedWith(
             withQualityOrder(compareBy<Entry> { cctvRank(it.name) }.thenBy { it.name })
@@ -418,7 +437,15 @@ object ChannelCatalog {
         GROUP_EDU -> list.sortedWith(
             withQualityOrder(compareBy<Entry> { eduRank(it.name) }.thenBy { it.name })
         )
-        else -> list.sortedWith(withQualityOrder(compareBy<Entry> { it.name }))
+        else -> list.sortedWith(
+            withQualityOrder(
+                if (group in PROVINCES) {
+                    compareBy<Entry> { localLevelRank(group, it) }.thenBy { it.name }
+                } else {
+                    compareBy<Entry> { it.name }
+                }
+            )
+        )
     }
 
     private fun parseGroups(groupsParam: String?): List<String> {
