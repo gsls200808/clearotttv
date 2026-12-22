@@ -11,6 +11,7 @@ import android.view.ContextThemeWrapper
 import android.webkit.JavascriptInterface
 import android.webkit.WebView as SystemWebView
 import android.webkit.WebViewClient as SystemWebViewClient
+import com.clearotttv.tv.BuildConfig
 import com.tencent.smtt.export.external.interfaces.ConsoleMessage as X5ConsoleMessage
 import com.tencent.smtt.sdk.QbSdk
 import com.tencent.smtt.sdk.ValueCallback as X5ValueCallback
@@ -64,11 +65,16 @@ object JsRuntime {
 
     fun attach(context: Context) {
         if (appContext == null) appContext = context.applicationContext
+        if (BuildConfig.WASM_NATIVE) {
+            NativeWasmRuntime.attach(context)
+            return
+        }
         X5Runtime.initialize(context.applicationContext)
     }
 
     /** X5 内核安装/就绪后调用，下一次 JS 调用会重建隐藏 WebView。 */
     fun invalidate() {
+        if (BuildConfig.WASM_NATIVE) return
         val oldX5: X5WebView?
         val oldSystem: SystemWebView?
         synchronized(initLock) {
@@ -89,12 +95,18 @@ object JsRuntime {
         }
     }
 
-    fun engineName(): String = when (engine) {
-        Engine.X5 -> "X5 WebView"
-        Engine.SYSTEM -> "系统 WebView"
+    fun engineName(): String {
+        if (BuildConfig.WASM_NATIVE) return NativeWasmRuntime.engineName()
+        return when (engine) {
+            Engine.X5 -> "X5 WebView"
+            Engine.SYSTEM -> "系统 WebView"
+        }
     }
 
-    fun lastInitError(): String? = initError
+    fun lastInitError(): String? {
+        if (BuildConfig.WASM_NATIVE) return NativeWasmRuntime.lastInitError()
+        return initError
+    }
 
     private fun preferX5(): Boolean = try {
         X5Runtime.active || QbSdk.isX5Core()
@@ -348,6 +360,10 @@ object JsRuntime {
      * 以分块方式在原生层与 JS 之间传递二进制数据，避免构造数 MB 的 base64/JSON 字符串导致 OOM。
      */
     fun callBytes(handler: String, input: ByteArray, timeoutMs: Long = 60000L): ByteArray {
+        if (BuildConfig.WASM_NATIVE) {
+            val context = appContext ?: throw RuntimeException("JS runtime not attached")
+            return NativeWasmRuntime.callBytes(context, handler, input)
+        }
         ensureInit()
         val id = "b${ids.incrementAndGet()}"
         val p = BytePending(input.size)
@@ -372,6 +388,10 @@ object JsRuntime {
     }
 
     fun call(handler: String, argsJson: String, timeoutMs: Long = 60000L): String {
+        if (BuildConfig.WASM_NATIVE) {
+            val context = appContext ?: throw RuntimeException("JS runtime not attached")
+            return NativeWasmRuntime.call(context, handler, argsJson)
+        }
         ensureInit()
         val id = "j${ids.incrementAndGet()}"
         val p = Pending()
@@ -393,6 +413,7 @@ object JsRuntime {
 
     /** WebView 能力探测，不走 __invoke handler。 */
     fun probeJson(): String {
+        if (BuildConfig.WASM_NATIVE) return NativeWasmRuntime.probeJson()
         val script = """
             (function () {
               function can(src) { try { new Function('return ' + src); return true; } catch (e) { return false; } }
@@ -414,6 +435,7 @@ object JsRuntime {
 
     /** 直接执行诊断脚本，不走 __invoke handler */
     fun evaluate(script: String, timeoutMs: Long = 5000L): String {
+        if (BuildConfig.WASM_NATIVE) throw RuntimeException("原生 wasm 运行时不支持 evaluate")
         ensureInit()
         val result = arrayOf<String?>(null)
         val done = CountDownLatch(1)

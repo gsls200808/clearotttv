@@ -10,9 +10,10 @@ android {
     defaultConfig {
         applicationId "com.clearotttv.tv"
         targetSdk 34
-        versionCode 37
-        versionName "0.2.32"
+        versionCode 38
+        versionName "0.2.33"
         buildConfigField "boolean", "X5_OFFLINE", "false"
+        buildConfigField "boolean", "WASM_NATIVE", "false"
     }
 
     buildFeatures {
@@ -22,6 +23,7 @@ android {
     // standard: 安卓 5.0(API 21)+，Media3/ExoPlayer 播放
     // standardX5: 同 standard，内置离线 X5 内核（arm64-v8a / armeabi-v7a），用于 Android 5.x 等无法在线下载内核的设备
     // lite: 安卓 4.3(API 18)+，系统 VideoView 播放，无 AndroidX 依赖
+    // liteWasm: 同 lite，内置 wasm3 原生运行时（libclearwasm.so），不依赖 WebView/WASM
     flavorDimensions 'edition'
     productFlavors {
         standard {
@@ -36,6 +38,20 @@ android {
         lite {
             dimension 'edition'
             minSdk 18
+        }
+        liteWasm {
+            dimension 'edition'
+            minSdk 18
+            buildConfigField "boolean", "WASM_NATIVE", "true"
+        }
+    }
+
+    sourceSets {
+        liteWasm {
+            manifest.srcFile 'src/lite/AndroidManifest.xml'
+            java.srcDirs = ['src/lite/java']
+            res.srcDirs = ['src/lite/res']
+            // jniLibs 使用默认的 src/liteWasm/jniLibs
         }
     }
 

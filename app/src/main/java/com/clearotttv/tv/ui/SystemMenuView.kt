@@ -183,10 +183,10 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
     private fun showWebViewDialog(check: Diagnostics.WebViewCheck) {
         val dialog = Dialog(context)
         var restartReady = false
-        val needsX5Apk = check.needsInstall && Build.VERSION.SDK_INT < 23 && !BuildConfig.X5_OFFLINE
+        val needsX5Apk = check.needsInstall && Build.VERSION.SDK_INT < 23 && !BuildConfig.X5_OFFLINE && !BuildConfig.WASM_NATIVE
 
         val title = TextView(context).apply {
-            text = "WebView 诊断"
+            text = if (BuildConfig.WASM_NATIVE) "运行诊断" else "WebView 诊断"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
             setTextColor(Color.WHITE)
             setPadding(0, 0, 0, dp(10))
@@ -202,6 +202,7 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
             setTextColor(0xFF93C5FD.toInt())
             visibility = if (check.needsInstall) VISIBLE else GONE
             text = when {
+                BuildConfig.WASM_NATIVE -> "wasm3 原生运行时不可用，请查看上方诊断信息"
                 needsX5Apk -> "请下载带 X5 的安装包（文件名含 -x5-）"
                 check.needsInstall -> "点击“安装 X5 内核”后按提示操作"
                 else -> ""
@@ -210,7 +211,7 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
         val installButton = Button(context).apply {
             text = "安装 X5 内核"
             isFocusable = true
-            visibility = if (check.needsInstall && !needsX5Apk) VISIBLE else GONE
+            visibility = if (check.needsInstall && !needsX5Apk && !BuildConfig.WASM_NATIVE) VISIBLE else GONE
             setOnClickListener {
                 if (restartReady) {
                     restartApp()
@@ -246,7 +247,7 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
             })
         }
 
-        val listener = object : X5Runtime.Listener {
+        val listener: X5Runtime.Listener? = if (BuildConfig.WASM_NATIVE) null else object : X5Runtime.Listener {
             override fun onStatus(status: X5Runtime.Status) {
                 handler.post {
                     if (!dialog.isShowing) return@post
@@ -287,14 +288,14 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
 
         dialog.setContentView(root)
         dialog.setCanceledOnTouchOutside(false)
-        dialog.setOnDismissListener { X5Runtime.removeListener(listener) }
+        dialog.setOnDismissListener { listener?.let { X5Runtime.removeListener(it) } }
         dialog.window?.setLayout(
             minOf(dp(760), resources.displayMetrics.widthPixels * 3 / 5),
             ViewGroup.LayoutParams.WRAP_CONTENT,
         )
         dialog.show()
-        X5Runtime.addListener(listener)
-        if (!restartReady && check.needsInstall) installButton.requestFocus() else closeButton.requestFocus()
+        listener?.let { X5Runtime.addListener(it) }
+        if (!restartReady && check.needsInstall && !BuildConfig.WASM_NATIVE) installButton.requestFocus() else closeButton.requestFocus()
     }
 
     private fun restartApp() {

@@ -38,6 +38,7 @@ object Diagnostics {
 
     /** 单独的 WebView 诊断项：检查 WebAssembly 与 providers 依赖的现代 JS 能力。 */
     fun webViewDiagnosis(context: Context): WebViewCheck {
+        if (BuildConfig.WASM_NATIVE) return nativeDiagnosis(context)
         val raw = try {
             JsRuntime.probeJson()
         } catch (e: Exception) {
@@ -112,6 +113,39 @@ object Diagnostics {
                 .put("asyncAwait", asyncAwait)
                 .put("arrowFunction", arrowFunction)
                 .put("ua", ua)
+                .toString(),
+        )
+        lastWebViewCheck = result
+        return result
+    }
+
+    private fun nativeDiagnosis(context: Context): WebViewCheck {
+        val ok = NativeWasmRuntime.selfTest()
+        val err = NativeWasmRuntime.lastInitError()
+        val report = buildString {
+            append("【运行诊断】\n")
+            append("当前运行时：").append(NativeWasmRuntime.engineName()).append('\n')
+            append("原生 WASM 初始化：").append(if (ok) "正常" else "失败").append('\n')
+            append("错误信息：").append(err ?: "无").append('\n')
+            append("系统：Android ").append(Build.VERSION.RELEASE)
+                .append(" (API ").append(Build.VERSION.SDK_INT).append(")\n")
+            append("结论：")
+            if (ok) {
+                append("wasm3 原生运行时可用，咪咕/央视频签名与解密直接使用原生内核（无需 WebView / WebAssembly）。")
+            } else {
+                append("wasm3 原生运行时不可用（").append(err ?: "未知原因").append("）。")
+            }
+        }
+        val result = WebViewCheck(
+            ok = ok,
+            needsInstall = !ok,
+            report = report,
+            json = JSONObject()
+                .put("ok", ok)
+                .put("needsInstall", !ok)
+                .put("native", true)
+                .put("runtime", NativeWasmRuntime.engineName())
+                .put("error", err ?: "")
                 .toString(),
         )
         lastWebViewCheck = result
