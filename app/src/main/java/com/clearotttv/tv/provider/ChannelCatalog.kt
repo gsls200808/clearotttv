@@ -179,6 +179,7 @@ object ChannelCatalog {
         "gdtv", "jstv", "cztv", "jxntv", "fjtv", "hn", "hndj", "kankan", "fhx",
     )
     private val LOCAL_CITY_MODULES = setOf("sztv", "qtv")
+    private val SHOPPING_KEYWORDS = listOf("购物", "好易购", "快乐购")
     private val LOCAL_CITY_KEYWORDS = listOf(
         "大庆", "淄博", "阜阳", "濮阳", "襄阳", "随州", "黄石", "长沙", "岳阳", "株洲",
         "淮安", "南京", "盐城", "泰州", "连云港", "宿迁", "徐州", "南通", "镇江",
@@ -418,11 +419,13 @@ object ChannelCatalog {
             .thenBy { it.vodId }
 
     private fun localLevelRank(group: String, entry: Entry): Int {
-        if (entry.module == "xhnc") return 2
+        if (entry.module == "xhnc") return 3
         if (entry.module in LOCAL_CITY_MODULES ||
-            LOCAL_CITY_KEYWORDS.any { entry.name.startsWith(it) }) return 1
-        if (entry.name.startsWith(group) || entry.module in LOCAL_PROVINCE_MODULES) return 0
-        return 2
+            LOCAL_CITY_KEYWORDS.any { entry.name.startsWith(it) }) return 2
+        if (entry.name.startsWith(group) || entry.module in LOCAL_PROVINCE_MODULES) {
+            return if (SHOPPING_KEYWORDS.any { entry.name.contains(it) }) 1 else 0
+        }
+        return 3
     }
 
     private fun sortGroup(group: String, list: List<Entry>): List<Entry> = when (group) {
