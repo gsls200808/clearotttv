@@ -273,10 +273,15 @@ class MainActivity : AppCompatActivity() {
         val url = "http://127.0.0.1:${ApiForegroundService.PORT}" +
             "/api/${entry.module}/video.m3u8?vodId=" +
             URLEncoder.encode(entry.vodId, "UTF-8")
-        // URL 无 .m3u8 后缀时 ExoPlayer 会误判为渐进流，这里显式指定 HLS 类型
+        // 普通来源显式指定 HLS；fhx 接口最终 302 到 FLV 直播流，需按 FLV 解析
+        val mimeType = if (entry.module == "fhx") {
+            MimeTypes.VIDEO_FLV
+        } else {
+            MimeTypes.APPLICATION_M3U8
+        }
         val item = MediaItem.Builder()
             .setUri(url)
-            .setMimeType(MimeTypes.APPLICATION_M3U8)
+            .setMimeType(mimeType)
             .build()
         player.setMediaItem(item)
         player.prepare()
