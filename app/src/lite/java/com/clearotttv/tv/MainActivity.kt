@@ -99,6 +99,7 @@ class MainActivity : Activity() {
         ))
         systemMenu = SystemMenuView(this).apply {
             onClose = { hideSystemMenu() }
+            mediaInfoProvider = { currentMediaInfo() }
             visibility = View.GONE
         }
         root.addView(systemMenu, FrameLayout.LayoutParams(
@@ -253,6 +254,23 @@ class MainActivity : Activity() {
     private fun playEntry(entry: ChannelCatalog.Entry) {
         recovery.onLoadStarted()
         loadEntry(entry)
+    }
+
+    private fun currentMediaInfo(): String = buildString {
+        append("【当前频道】\n")
+        val channel = currentChannel
+        if (channel == null) {
+            append("未播放频道\n")
+        } else {
+            append(channel.name)
+            val entry = channel.sources.getOrNull(currentSourceIndex)
+            if (entry != null) append("\n来源：").append(entry.providerGroup)
+            append('\n')
+        }
+        append("\n【播放器】\n")
+        append("播放器：系统 VideoView\n")
+        append("视图尺寸：").append(videoView.width).append('×').append(videoView.height).append('\n')
+        append("说明：lite 版使用系统播放器，无法读取媒体编码、分辨率、码率、帧率等参数。")
     }
 
     private fun loadEntry(entry: ChannelCatalog.Entry) {

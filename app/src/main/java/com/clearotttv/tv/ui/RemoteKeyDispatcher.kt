@@ -86,13 +86,13 @@ internal class RemoteKeyDispatcher(
             KeyEvent.KEYCODE_CHANNEL_UP -> {
                 consumedDowns.add(code)
                 pager.onStep = { delta -> overlay.stepChannel(delta) }
-                pager.start(-1, stepImmediately = true)
+                pager.start(1, stepImmediately = true)
                 true
             }
             KeyEvent.KEYCODE_CHANNEL_DOWN -> {
                 consumedDowns.add(code)
                 pager.onStep = { delta -> overlay.stepChannel(delta) }
-                pager.start(1, stepImmediately = true)
+                pager.start(-1, stepImmediately = true)
                 true
             }
             KeyEvent.KEYCODE_DPAD_LEFT -> {

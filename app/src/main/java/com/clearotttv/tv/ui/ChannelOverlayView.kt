@@ -173,20 +173,22 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
         selectAndPlay(((selectedPosition + delta) % size + size) % size)
     }
 
-    /** 菜单内只移动高亮，不播放 */
+    /** 菜单内只移动高亮，不播放；分组和频道均不循环，到边界后保持不动 */
     fun stepSelection(delta: Int) {
         if (delta == 0) return
         if (groupHasFocus()) {
             if (groups.isEmpty()) return
-            currentGroupIndex = ((currentGroupIndex + delta) % groups.size + groups.size) % groups.size
+            val next = (currentGroupIndex + delta).coerceIn(0, groups.size - 1)
+            if (next == currentGroupIndex) return
+            currentGroupIndex = next
             loadGroup(currentGroupIndex, false)
             refresh()
             setGroupSelectionSilently(currentGroupIndex)
             setChannelSelectionSilently(selectedPosition)
         } else {
             if (currentChannels.isEmpty()) return
-            val size = currentChannels.size
-            val pos = ((selectedPosition + delta) % size + size) % size
+            val pos = (selectedPosition + delta).coerceIn(0, currentChannels.size - 1)
+            if (pos == selectedPosition) return
             selectChannelInData(pos)
             channelAdapter.notifyDataSetChanged()
             setChannelSelectionSilently(pos)

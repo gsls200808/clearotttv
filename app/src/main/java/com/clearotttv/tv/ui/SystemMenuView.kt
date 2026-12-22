@@ -34,12 +34,13 @@ import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
 
-/** 右侧系统菜单：诊断、系统信息、软件版本；诊断后显示局域网二维码 */
+/** 右侧系统菜单：诊断、系统信息、媒体信息、软件版本；诊断后显示局域网二维码 */
 class SystemMenuView(context: Context) : LinearLayout(context) {
 
     var onClose: (() -> Unit)? = null
+    var mediaInfoProvider: (() -> String)? = null
 
-    private val items = arrayOf("诊断功能", "WebView 诊断", "系统信息", "关于", "关闭菜单")
+    private val items = arrayOf("诊断功能", "WebView 诊断", "系统信息", "媒体信息", "关于", "关闭菜单")
     private var selectedItem = 0
     private var showingAbout = false
     private val handler = Handler(Looper.getMainLooper())
@@ -134,8 +135,9 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
                     0 -> runDiagnosis()
                     1 -> runWebViewDiagnosis()
                     2 -> showInfo(Diagnostics.systemInfo(context))
-                    3 -> showAbout()
-                    4 -> onClose?.invoke()
+                    3 -> showInfo(mediaInfoProvider?.invoke() ?: "暂无媒体信息")
+                    4 -> showAbout()
+                    5 -> onClose?.invoke()
                 }
             }
         }

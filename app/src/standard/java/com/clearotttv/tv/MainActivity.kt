@@ -13,6 +13,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -113,6 +114,7 @@ class MainActivity : AppCompatActivity() {
         ))
         systemMenu = SystemMenuView(this).apply {
             onClose = { hideSystemMenu() }
+            mediaInfoProvider = { currentMediaInfo() }
             visibility = View.GONE
         }
         root.addView(systemMenu, FrameLayout.LayoutParams(
@@ -267,6 +269,94 @@ class MainActivity : AppCompatActivity() {
     private fun playEntry(entry: ChannelCatalog.Entry) {
         recovery.onLoadStarted()
         loadEntry(entry)
+    }
+
+    private fun currentMediaInfo(): String = buildString {
+        append("【当前频道】\n")
+        val channel = currentChannel
+        if (channel == null) {
+            append("未播放频道\n")
+        } else {
+            append(channel.name)
+            val entry = channel.sources.getOrNull(currentSourceIndex)
+            if (entry != null) append("\n来源：").append(entry.providerGroup)
+            append('\n')
+        }
+
+        append("\n【视频信息】\n")
+        val videoSize = player.videoSize
+        val videoFormat = player.videoFormat
+        val width = if (videoSize.width > 0) videoSize.width else (videoFormat?.width ?: 0)
+        val height = if (videoSize.height > 0) videoSize.height else (videoFormat?.height ?: 0)
+        append("分辨率：").append(if (width > 0 && height > 0) "${width}×${height}" else "未知").append('\n')
+        if (videoSize.unappliedRotationDegrees != 0) {
+            append("旋转：").append(videoSize.unappliedRotationDegrees).append("°\n")
+        }
+        if (videoSize.pixelWidthHeightRatio > 0f && videoSize.pixelWidthHeightRatio != 1f) {
+            append("像素比：").append(String.format(java.util.Locale.US, "%.2f", videoSize.pixelWidthHeightRatio)).append('\n')
+        }
+        append("视频编码：").append(describeCodec(videoFormat)).append('\n')
+        if (videoFormat != null && videoFormat.frameRate > 0f) {
+            append("帧率：").append(String.format(java.util.Locale.US, "%.2f", videoFormat.frameRate)).append(" fps\n")
+        }
+        if (videoFormat != null && videoFormat.bitrate > 0) {
+            append("视频码率：").append(formatBitrate(videoFormat.bitrate)).append('\n')
+        }
+        if (videoFormat != null && videoFormat.width > 0 && videoFormat.height > 0 &&
+            (videoFormat.width != width || videoFormat.height != height)
+        ) {
+            append("编码分辨率：").append(videoFormat.width).append('×').append(videoFormat.height).append('\n')
+        }
+
+        append("\n【音频信息】\n")
+        val audioFormat = player.audioFormat
+        append("音频编码：").append(describeCodec(audioFormat)).append('\n')
+        if (audioFormat != null) {
+            if (audioFormat.channelCount > 0) append("声道数：").append(audioFormat.channelCount).append('\n')
+            if (audioFormat.sampleRate > 0) append("采样率：").append(audioFormat.sampleRate).append(" Hz\n")
+            if (audioFormat.bitrate > 0) append("音频码率：").append(formatBitrate(audioFormat.bitrate)).append('\n')
+            val language = audioFormat.language
+            if (!language.isNullOrBlank()) append("语言：").append(language).append('\n')
+        }
+
+        append("\n【播放状态】\n")
+        append("状态：").append(when (player.playbackState) {
+            Player.STATE_IDLE -> "空闲"
+            Player.STATE_BUFFERING -> "缓冲中"
+            Player.STATE_READY -> "播放中"
+            Player.STATE_ENDED -> "已结束"
+            else -> "未知"
+        }).append('\n')
+    }
+
+    private fun describeCodec(format: Format?): String {
+        if (format == null) return "未知"
+        val mime = format.sampleMimeType
+        val base = when (mime) {
+            "video/avc" -> "H.264 / AVC"
+            "video/hevc" -> "H.265 / HEVC"
+            "video/vp9" -> "VP9"
+            "video/av01" -> "AV1"
+            "video/mp4v-es" -> "MPEG-4"
+            "video/mpeg2" -> "MPEG-2"
+            "audio/mp4a-latm" -> "AAC"
+            "audio/ac3" -> "AC-3"
+            "audio/eac3" -> "E-AC-3"
+            "audio/mpeg" -> "MP3"
+            "audio/opus" -> "Opus"
+            "audio/vorbis" -> "Vorbis"
+            "audio/flac" -> "FLAC"
+            else -> mime ?: "未知"
+        }
+        val codecs = format.codecs
+        return if (!codecs.isNullOrBlank()) "$base ($codecs)" else base
+    }
+
+    private fun formatBitrate(bitrate: Int): String = when {
+        bitrate <= 0 -> "未知"
+        bitrate >= 1_000_000 -> String.format(java.util.Locale.US, "%.2f Mbps", bitrate / 1_000_000f)
+        bitrate >= 1_000 -> String.format(java.util.Locale.US, "%.0f kbps", bitrate / 1_000f)
+        else -> "$bitrate bps"
     }
 
     private fun loadEntry(entry: ChannelCatalog.Entry) {
