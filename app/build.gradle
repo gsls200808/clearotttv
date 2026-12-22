@@ -10,8 +10,8 @@ android {
     defaultConfig {
         applicationId "com.clearotttv.tv"
         targetSdk 34
-        versionCode 48
-        versionName "0.2.43"
+        versionCode 49
+        versionName "0.2.44"
         buildConfigField "boolean", "X5_OFFLINE", "false"
         buildConfigField "boolean", "WASM_NATIVE", "false"
     }
@@ -59,10 +59,23 @@ android {
         }
     }
 
+    signingConfigs {
+        debug {
+            // 固定 debug 签名证书，保证本地和 CI 构建签名一致，支持覆盖安装更新
+            storeFile file('clearotttv-debug.keystore')
+            storePassword 'android'
+            keyAlias 'androiddebugkey'
+            keyPassword 'android'
+        }
+    }
+
     buildTypes {
+        debug {
+            signingConfig signingConfigs.debug
+        }
         release {
             minifyEnabled false
-            // 个人使用：直接用 debug 证书签名 release，产出可安装的 APK
+            // 个人使用：直接用固定 debug 证书签名 release，产出可安装的 APK
             signingConfig signingConfigs.debug
         }
     }
