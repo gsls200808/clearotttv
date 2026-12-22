@@ -39,7 +39,7 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
 
     var onClose: (() -> Unit)? = null
 
-    private val items = arrayOf("诊断功能", "WebView 诊断", "系统信息", "软件版本信息", "关于", "关闭菜单")
+    private val items = arrayOf("诊断功能", "WebView 诊断", "系统信息", "关于", "关闭菜单")
     private var selectedItem = 0
     private var showingAbout = false
     private val handler = Handler(Looper.getMainLooper())
@@ -134,9 +134,8 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
                     0 -> runDiagnosis()
                     1 -> runWebViewDiagnosis()
                     2 -> showInfo(Diagnostics.systemInfo(context))
-                    3 -> showInfo(Diagnostics.appInfo(context))
-                    4 -> showAbout()
-                    5 -> onClose?.invoke()
+                    3 -> showAbout()
+                    4 -> onClose?.invoke()
                 }
             }
         }
