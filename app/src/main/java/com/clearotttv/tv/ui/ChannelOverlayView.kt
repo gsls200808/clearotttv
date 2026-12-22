@@ -96,7 +96,7 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
                 }
             }
         }
-        groupParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        groupParams = LinearLayout.LayoutParams(dp(150), ViewGroup.LayoutParams.MATCH_PARENT)
         addView(groupList, groupParams)
         addView(channelList, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
         channelList.visibility = View.GONE
@@ -140,7 +140,8 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
 
     fun focusGroupList() {
         channelList.visibility = View.GONE
-        groupParams.width = ViewGroup.LayoutParams.MATCH_PARENT
+        // 折叠回分组列表时保持原有分组列宽，不扩展成两列的整行宽度
+        groupParams.width = dp(150)
         groupList.layoutParams = groupParams
         groupList.requestFocus()
         setGroupSelectionSilently(currentGroupIndex)
