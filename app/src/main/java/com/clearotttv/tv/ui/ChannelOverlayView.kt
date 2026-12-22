@@ -24,6 +24,9 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
     var onItemClicked: (() -> Unit)? = null
 
     private val groups: List<Pair<String, List<ChannelCatalog.MergedChannel>>> = ChannelCatalog.mergedByGroup()
+    private val channelLocationByNumber = ArrayList<Pair<Int, Int>>()
+    private val channelNumberByKey = HashMap<String, Int>()
+    private var maxChannelNumber = 0
     private val currentChannels = ArrayList<ChannelCatalog.MergedChannel>()
     private val rememberSource = HashMap<String, Int>()
     private val groupList: ListView
@@ -103,8 +106,41 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
 
         groupList.adapter = groupAdapter
         channelList.adapter = channelAdapter
+        buildChannelNumbers()
         if (groups.isNotEmpty()) loadGroup(0, false)
         refresh()
+    }
+
+    val channelNumberMaxDigits: Int
+        get() = maxChannelNumber.toString().length.coerceAtLeast(1)
+
+    /** 列表加载后按分组顺序对所有频道做内部编号，从 1 开始 */
+    private fun buildChannelNumbers() {
+        var number = 0
+        for ((groupIndex, group) in groups.withIndex()) {
+            for ((channelIndex, channel) in group.second.withIndex()) {
+                number++
+                channelLocationByNumber.add(groupIndex to channelIndex)
+                channelNumberByKey[key(channel)] = number
+            }
+        }
+        maxChannelNumber = number
+    }
+
+    fun channelNumber(channel: ChannelCatalog.MergedChannel): Int? = channelNumberByKey[key(channel)]
+
+    /** 数字键换台：按内部编号定位到对应分组并播放 */
+    fun playChannelByNumber(number: Int): Boolean {
+        if (number !in 1..maxChannelNumber) return false
+        val (groupIndex, channelIndex) = channelLocationByNumber[number - 1]
+        currentGroupIndex = groupIndex
+        loadGroup(groupIndex, false)
+        refresh()
+        setGroupSelectionSilently(groupIndex)
+        if (channelIndex !in currentChannels.indices) return false
+        selectAndPlay(channelIndex)
+        setChannelSelectionSilently(channelIndex)
+        return true
     }
 
     fun start() {

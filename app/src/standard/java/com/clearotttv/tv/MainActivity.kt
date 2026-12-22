@@ -123,7 +123,7 @@ class MainActivity : AppCompatActivity() {
             currentChannel = channel
             currentSourceIndex = sourceIndex
             playEntry(channel.sources[sourceIndex])
-            showChannelBanner(channel.name, channel.sources[sourceIndex].providerGroup)
+            showChannelBanner(overlay.channelNumber(channel), channel.name, channel.sources[sourceIndex].providerGroup)
         }
         overlay.onItemClicked = { hideOverlay() }
         remoteKeys = RemoteKeyDispatcher(
@@ -187,8 +187,8 @@ class MainActivity : AppCompatActivity() {
         return remoteKeys.dispatch(event) { super.dispatchKeyEvent(it) }
     }
 
-    private fun showChannelBanner(name: String, source: String) {
-        channelBanner.text = "$name  ·  $source"
+    private fun showChannelBanner(number: Int?, name: String, source: String) {
+        channelBanner.text = if (number != null) "$number  $name  ·  $source" else "$name  ·  $source"
         channelBanner.visibility = View.VISIBLE
         bannerHandler.removeCallbacks(hideBanner)
         bannerHandler.postDelayed(hideBanner, 2500)
@@ -286,7 +286,7 @@ class MainActivity : AppCompatActivity() {
         currentSourceIndex = next
         val entry = channel.sources[next]
         playEntry(entry)
-        showChannelBanner(channel.name, entry.providerGroup)
+        showChannelBanner(overlay.channelNumber(channel), channel.name, entry.providerGroup)
         Toast.makeText(
             this,
             "超时换源：${entry.providerGroup}（${next + 1}/${channel.sources.size}）",

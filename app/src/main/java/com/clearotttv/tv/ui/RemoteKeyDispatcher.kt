@@ -8,6 +8,7 @@ import android.view.View
 private const val PAGE_SIZE = 10
 private const val LONG_PRESS_DELAY_MS = 500L
 private const val PAGE_INTERVAL_MS = 120L
+private const val NUMBER_INPUT_TIMEOUT_MS = 1200L
 
 /** 长按方向键/频道加减键后按页跳转，避免 517 项只能逐条滚动 */
 internal class LongPressPager(var onStep: (Int) -> Unit) {
@@ -50,6 +51,9 @@ internal class RemoteKeyDispatcher(
 ) {
     private val pager = LongPressPager { delta -> overlay.stepChannel(delta) }
     private val consumedDowns = HashSet<Int>()
+    private val numberHandler = Handler(Looper.getMainLooper())
+    private var numberBuffer = ""
+    private val commitNumberRunnable = Runnable { commitNumberInput() }
 
     fun dispatch(event: KeyEvent, superDispatch: (KeyEvent) -> Boolean): Boolean =
         when (event.action) {
@@ -60,6 +64,7 @@ internal class RemoteKeyDispatcher(
 
     fun cancelLongPress() {
         pager.cancel()
+        cancelNumberInput()
     }
 
     private fun onDown(event: KeyEvent, superDispatch: (KeyEvent) -> Boolean): Boolean {
@@ -67,6 +72,14 @@ internal class RemoteKeyDispatcher(
         if (code !in STEP_KEYS) pager.cancel()
         // 系统重复事件由 LongPressPager 统一处理，避免原生逐条滚动与翻页互相竞争
         if (event.repeatCount > 0 && code in STEP_KEYS) return true
+
+        val digit = digitForKeyCode(code)
+        if (digit != null) {
+            consumedDowns.add(code)
+            if (event.repeatCount == 0) appendNumberDigit(digit)
+            return true
+        }
+        if (numberBuffer.isNotEmpty()) cancelNumberInput()
 
         val visible = overlay.visibility == View.VISIBLE
         return when (code) {
@@ -167,6 +180,36 @@ internal class RemoteKeyDispatcher(
         val consumed = consumedDowns.remove(event.keyCode)
         if (consumed) pager.cancel()
         return consumed
+    }
+
+    private fun digitForKeyCode(code: Int): Int? = when (code) {
+        in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9 -> code - KeyEvent.KEYCODE_0
+        in KeyEvent.KEYCODE_NUMPAD_0..KeyEvent.KEYCODE_NUMPAD_9 -> code - KeyEvent.KEYCODE_NUMPAD_0
+        else -> null
+    }
+
+    private fun appendNumberDigit(digit: Int) {
+        if (numberBuffer.length >= overlay.channelNumberMaxDigits) cancelNumberInput()
+        numberBuffer += digit.toString()
+        numberHandler.removeCallbacks(commitNumberRunnable)
+        if (numberBuffer.length >= overlay.channelNumberMaxDigits) {
+            commitNumberInput()
+        } else {
+            numberHandler.postDelayed(commitNumberRunnable, NUMBER_INPUT_TIMEOUT_MS)
+        }
+    }
+
+    private fun commitNumberInput() {
+        numberHandler.removeCallbacks(commitNumberRunnable)
+        if (numberBuffer.isEmpty()) return
+        val number = numberBuffer.toIntOrNull()
+        numberBuffer = ""
+        if (number != null) overlay.playChannelByNumber(number)
+    }
+
+    private fun cancelNumberInput() {
+        numberHandler.removeCallbacks(commitNumberRunnable)
+        numberBuffer = ""
     }
 
     companion object {
