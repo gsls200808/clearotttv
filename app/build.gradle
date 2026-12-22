@@ -10,8 +10,8 @@ android {
     defaultConfig {
         applicationId "com.clearotttv.tv"
         targetSdk 34
-        versionCode 44
-        versionName "0.2.39"
+        versionCode 45
+        versionName "0.2.40"
         buildConfigField "boolean", "X5_OFFLINE", "false"
         buildConfigField "boolean", "WASM_NATIVE", "false"
     }
@@ -29,20 +29,24 @@ android {
         standard {
             dimension 'edition'
             minSdk 21
+            buildConfigField "String", "EDITION", "\"standard\""
         }
         standardX5 {
             dimension 'edition'
             minSdk 21
             buildConfigField "boolean", "X5_OFFLINE", "true"
+            buildConfigField "String", "EDITION", "\"x5\""
         }
         lite {
             dimension 'edition'
             minSdk 18
+            buildConfigField "String", "EDITION", "\"lite\""
         }
         liteWasm {
             dimension 'edition'
             minSdk 18
             buildConfigField "boolean", "WASM_NATIVE", "true"
+            buildConfigField "String", "EDITION", "\"wasm3\""
         }
     }
 

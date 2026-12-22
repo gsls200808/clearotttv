@@ -139,6 +139,11 @@ class MainActivity : AppCompatActivity() {
         hideOverlay()
     }
 
+    override fun onResume() {
+        super.onResume()
+        systemMenu.onResume()
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {

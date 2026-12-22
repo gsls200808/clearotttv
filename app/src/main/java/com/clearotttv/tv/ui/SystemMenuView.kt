@@ -28,6 +28,7 @@ import com.clearotttv.tv.BuildConfig
 import com.clearotttv.tv.api.ApiForegroundService
 import com.clearotttv.tv.provider.Diagnostics
 import com.clearotttv.tv.provider.X5Runtime
+import com.clearotttv.tv.update.AppUpdater
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
@@ -37,8 +38,9 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
 
     var onClose: (() -> Unit)? = null
 
-    private val items = arrayOf("诊断功能", "WebView 诊断", "系统信息", "软件版本信息", "关闭菜单")
+    private val items = arrayOf("诊断功能", "WebView 诊断", "系统信息", "软件版本信息", "关于", "关闭菜单")
     private var selectedItem = 0
+    private var showingAbout = false
     private val handler = Handler(Looper.getMainLooper())
     private val detailView = TextView(context).apply {
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
@@ -52,10 +54,30 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
         scaleType = ImageView.ScaleType.FIT_CENTER
         setPadding(0, dp(12), 0, dp(8))
     }
+    private val checkUpdateButton = Button(context).apply {
+        text = "检查更新"
+        isFocusable = true
+        isFocusableInTouchMode = true
+        visibility = GONE
+        setOnClickListener { startUpdateCheck() }
+    }
+    private val updater = AppUpdater(context).apply {
+        listener = object : AppUpdater.Listener {
+            override fun onUpdateState(state: AppUpdater.State) {
+                handler.post { if (showingAbout) renderAbout(state) }
+            }
+        }
+    }
     private val infoBox = LinearLayout(context).apply {
         orientation = VERTICAL
         addView(detailView, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(qrView, LayoutParams(dp(180), dp(180)).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        addView(
+            checkUpdateButton,
+            LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(8)
+            },
+        )
     }
 
     init {
@@ -108,7 +130,8 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
                     1 -> runWebViewDiagnosis()
                     2 -> showInfo(Diagnostics.systemInfo(context))
                     3 -> showInfo(Diagnostics.appInfo(context))
-                    4 -> onClose?.invoke()
+                    4 -> showAbout()
+                    5 -> onClose?.invoke()
                 }
             }
         }
@@ -127,12 +150,53 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
         list.setSelection(0)
     }
 
+    fun onResume() {
+        updater.resumePendingInstall()
+    }
+
     private fun showInfo(text: String) {
+        showingAbout = false
+        checkUpdateButton.visibility = GONE
         qrView.visibility = GONE
         detailView.text = text
     }
 
+    private fun showAbout() {
+        showingAbout = true
+        qrView.visibility = GONE
+        checkUpdateButton.visibility = VISIBLE
+        renderAbout(updater.currentState)
+        checkUpdateButton.requestFocus()
+    }
+
+    private fun renderAbout(state: AppUpdater.State) {
+        detailView.text = buildString {
+            append("clearOTTTV\n")
+            append(Diagnostics.appInfo(context)).append('\n')
+            append("GitHub：https://github.com/gsls200808/clearotttv\n")
+            append("自动更新会下载适配当前版本和 ABI 的 APK，优先直连 GitHub，失败后依次尝试 gh-proxy.com、katch.ggnb.top 镜像。")
+            if (state.message.isNotEmpty()) {
+                append("\n\n").append(state.message)
+            }
+        }
+        checkUpdateButton.isEnabled = !state.busy
+        checkUpdateButton.text = when {
+            state.busy && state.progress >= 0 -> "下载中 ${state.progress}%"
+            state.busy -> "检查/下载中..."
+            else -> "检查更新"
+        }
+    }
+
+    private fun startUpdateCheck() {
+        if (!checkUpdateButton.isEnabled) return
+        showingAbout = true
+        renderAbout(AppUpdater.State(true, "正在检查更新..."))
+        updater.checkAndUpdate()
+    }
+
     private fun runDiagnosis() {
+        showingAbout = false
+        checkUpdateButton.visibility = GONE
         qrView.visibility = GONE
         detailView.text = "检测中..."
         Thread {
@@ -160,6 +224,8 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
     }
 
     private fun runWebViewDiagnosis() {
+        showingAbout = false
+        checkUpdateButton.visibility = GONE
         qrView.visibility = GONE
         detailView.text = "WebView 检测中..."
         Thread {
