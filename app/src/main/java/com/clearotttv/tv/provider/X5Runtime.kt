@@ -45,6 +45,8 @@ object X5Runtime {
     private const val OFFLINE_CORE_VERSION_ARM64 = 46515
     private const val OFFLINE_CORE_VERSION_ARM = 46514
     private const val OFFLINE_CORE_FILE = "libx5core.so"
+    private const val PREFS_NAME = "x5_runtime"
+    private const val KEY_OFFLINE_INSTALLED = "offline_installed_version"
 
     data class Status(
         val active: Boolean,
@@ -81,6 +83,9 @@ object X5Runtime {
 
     @Volatile
     private var offlineInstalling = false
+
+    @Volatile
+    private var x5InitStarted = false
 
     @Volatile
     var active: Boolean = false
@@ -158,6 +163,17 @@ object X5Runtime {
         } else {
             OFFLINE_CORE_VERSION_ARM
         }
+    }
+
+    private fun offlineInstalledRecord(appContext: Context): Int =
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getInt(KEY_OFFLINE_INSTALLED, 0)
+
+    private fun recordOfflineInstalled(appContext: Context) {
+        appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_OFFLINE_INSTALLED, offlineCoreVersion(appContext))
+            .apply()
     }
 
     private fun initializeInternal(appContext: Context) {
@@ -303,6 +319,7 @@ object X5Runtime {
                             downloading = false
                             installReady = true
                             if (wasOffline) {
+                                recordOfflineInstalled(appContext)
                                 runCatching {
                                     File(appContext.filesDir, "tbs_core_${offlineCoreVersion(appContext)}.tbs.apk").delete()
                                 }
@@ -318,21 +335,31 @@ object X5Runtime {
                                 } else {
                                     "X5 内核安装完成，版本 $version"
                                 }
+                                publish()
+                            } else if (wasOffline) {
+                                needsRestart = false
+                                lastMessage = "离线 X5 内核安装完成，正在激活..."
+                                publish()
+                                mainHandler.post { startX5Init(appContext) }
                             } else {
                                 needsRestart = true
-                                lastMessage = if (wasOffline) {
-                                    "离线 X5 内核安装完成，重启应用后生效"
-                                } else {
-                                    "X5 内核安装完成，重启应用后生效"
-                                }
+                                lastMessage = "X5 内核安装完成，重启应用后生效"
+                                publish()
                             }
-                            publish()
                         }
                         INSTALL_ALREADY_LOCAL -> {
                             installReady = true
-                            needsRestart = true
-                            lastMessage = "X5 内核已安装，重启应用后生效"
-                            publish()
+                            if (wasOffline) {
+                                recordOfflineInstalled(appContext)
+                                needsRestart = false
+                                lastMessage = "离线 X5 内核已就绪，正在激活..."
+                                publish()
+                                mainHandler.post { startX5Init(appContext) }
+                            } else {
+                                needsRestart = true
+                                lastMessage = "X5 内核已安装，重启应用后生效"
+                                publish()
+                            }
                         }
                         else -> {
                             downloading = false
@@ -350,7 +377,10 @@ object X5Runtime {
             })
 
             if (BuildConfig.X5_OFFLINE) {
-                if (installedCoreVersion(appContext) < offlineCoreVersion(appContext)) {
+                val coreVersion = offlineCoreVersion(appContext)
+                val installed = installedCoreVersion(appContext)
+                val recorded = offlineInstalledRecord(appContext)
+                if (installed < coreVersion && recorded < coreVersion) {
                     val kernel = offlineKernelFile(appContext)
                     if (kernel != null) {
                         installOfflineCore(appContext, kernel)
@@ -365,49 +395,18 @@ object X5Runtime {
                     publish()
                     return
                 }
-                // 本地已有离线内核，禁止再触发在线下载
+                // 本地已有离线内核或已交给 TBS 安装，禁止再触发在线下载
                 requestPending = false
                 downloadRequested = true
-                lastMessage = "正在加载本地 X5 内核..."
+                lastMessage = if (installed >= coreVersion) {
+                    "正在加载本地 X5 内核..."
+                } else {
+                    "正在激活本地 X5 内核..."
+                }
                 publish()
             }
 
-            QbSdk.initX5Environment(appContext, object : QbSdk.PreInitCallback {
-                override fun onCoreInitFinished() {
-                    Log.i(TAG, "onCoreInitFinished")
-                }
-
-                override fun onViewInitFinished(isX5Core: Boolean) {
-                    initialized = true
-                    active = isX5Core || runCatching { QbSdk.isX5Core() }.getOrDefault(false)
-                    version = if (active) {
-                        installedCoreVersion(appContext)
-                    } else {
-                        0
-                    }
-                    if (active) {
-                        installReady = true
-                        needsRestart = false
-                        downloading = false
-                        installing = false
-                        requestPending = false
-                        lastMessage = "X5 内核已启用，版本 $version"
-                        JsRuntime.invalidate()
-                    } else if (!downloading && !installing && !needsRestart && !requestPending &&
-                        (!downloadRequested || BuildConfig.X5_OFFLINE)
-                    ) {
-                        val help = runCatching { QbSdk.getX5CoreLoadHelp(appContext) }
-                            .getOrDefault("")
-                            .orEmpty()
-                            .replace(Regex("\\s+"), " ")
-                            .take(160)
-                        lastMessage = "X5 内核未就绪，当前使用系统 WebView" +
-                            if (help.isEmpty()) "" else "：$help"
-                    }
-                    Log.i(TAG, lastMessage)
-                    publish()
-                }
-            })
+            startX5Init(appContext)
         } catch (e: Throwable) {
             Log.w(TAG, "init failed", e)
             requestPending = false
@@ -421,6 +420,47 @@ object X5Runtime {
             lastMessage = "X5 内核初始化失败：${e.message ?: e.javaClass.simpleName}"
             publish()
         }
+    }
+
+    private fun startX5Init(appContext: Context) {
+        if (x5InitStarted) return
+        x5InitStarted = true
+        QbSdk.initX5Environment(appContext, object : QbSdk.PreInitCallback {
+            override fun onCoreInitFinished() {
+                Log.i(TAG, "onCoreInitFinished")
+            }
+
+            override fun onViewInitFinished(isX5Core: Boolean) {
+                initialized = true
+                active = isX5Core || runCatching { QbSdk.isX5Core() }.getOrDefault(false)
+                version = if (active) {
+                    installedCoreVersion(appContext)
+                } else {
+                    0
+                }
+                if (active) {
+                    installReady = true
+                    needsRestart = false
+                    downloading = false
+                    installing = false
+                    requestPending = false
+                    lastMessage = "X5 内核已启用，版本 $version"
+                    JsRuntime.invalidate()
+                } else if (!downloading && !installing && !needsRestart && !requestPending &&
+                    (!downloadRequested || BuildConfig.X5_OFFLINE)
+                ) {
+                    val help = runCatching { QbSdk.getX5CoreLoadHelp(appContext) }
+                        .getOrDefault("")
+                        .orEmpty()
+                        .replace(Regex("\\s+"), " ")
+                        .take(160)
+                    lastMessage = "X5 内核未就绪，当前使用系统 WebView" +
+                        if (help.isEmpty()) "" else "：$help"
+                }
+                Log.i(TAG, lastMessage)
+                publish()
+            }
+        })
     }
 
     private fun installOfflineCore(appContext: Context, kernel: File) {
@@ -495,7 +535,10 @@ object X5Runtime {
             }
             installing -> publish()
             BuildConfig.X5_OFFLINE -> {
-                if (installedCoreVersion(appContext) >= offlineCoreVersion(appContext)) {
+                val coreVersion = offlineCoreVersion(appContext)
+                if (installedCoreVersion(appContext) >= coreVersion ||
+                    offlineInstalledRecord(appContext) >= coreVersion
+                ) {
                     installReady = true
                     needsRestart = true
                     lastMessage = "本地 X5 内核已安装，请重启应用后生效"
