@@ -1,6 +1,7 @@
 package com.clearotttv.tv.ui
 
 import android.app.AlarmManager
+import android.app.AlertDialog
 import android.app.Dialog
 import android.app.PendingIntent
 import android.content.Context
@@ -65,6 +66,10 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
         listener = object : AppUpdater.Listener {
             override fun onUpdateState(state: AppUpdater.State) {
                 handler.post { if (showingAbout) renderAbout(state) }
+            }
+
+            override fun onUpdateAvailable(info: AppUpdater.UpdateInfo) {
+                handler.post { if (showingAbout) showUpdateDialog(info) }
             }
         }
     }
@@ -174,7 +179,7 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
             append("clearOTTTV\n")
             append(Diagnostics.appInfo(context)).append('\n')
             append("GitHub：https://github.com/gsls200808/clearotttv\n")
-            append("自动更新会下载适配当前版本和 ABI 的 APK，优先直连 GitHub，失败后依次尝试 gh-proxy.com、katch.ggnb.top 镜像。")
+            append("检查更新后可点击“立即更新”下载适配当前版本和 ABI 的安装包；下载优先直连 GitHub，失败后依次尝试 gh-proxy.com、katch.ggnb.top 镜像。")
             if (state.message.isNotEmpty()) {
                 append("\n\n").append(state.message)
             }
@@ -191,7 +196,26 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
         if (!checkUpdateButton.isEnabled) return
         showingAbout = true
         renderAbout(AppUpdater.State(true, "正在检查更新..."))
-        updater.checkAndUpdate()
+        updater.checkForUpdate()
+    }
+
+    private fun showUpdateDialog(info: AppUpdater.UpdateInfo) {
+        val dialog = AlertDialog.Builder(context)
+            .setTitle("发现新版本 ${info.tag}")
+            .setMessage("当前版本 v${info.currentVersion}，是否立即更新？")
+            .setPositiveButton("立即更新") { d, _ ->
+                d.dismiss()
+                startUpdateDownload()
+            }
+            .setNegativeButton("稍后", null)
+            .show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.requestFocus()
+    }
+
+    private fun startUpdateDownload() {
+        showingAbout = true
+        renderAbout(AppUpdater.State(true, "准备下载更新..."))
+        updater.downloadAndInstallUpdate()
     }
 
     private fun runDiagnosis() {

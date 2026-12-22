@@ -22,9 +22,12 @@ class AppUpdater(context: Context) {
 
     interface Listener {
         fun onUpdateState(state: State)
+        fun onUpdateAvailable(info: UpdateInfo)
     }
 
     data class State(val busy: Boolean, val message: String, val progress: Int = -1)
+
+    data class UpdateInfo(val tag: String, val version: String, val currentVersion: String)
 
     private val appContext = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
@@ -32,6 +35,7 @@ class AppUpdater(context: Context) {
     private var busy = false
     private var pendingApk: File? = null
     private var waitingPermission = false
+    private var availableRelease: ReleaseInfo? = null
 
     @Volatile
     var listener: Listener? = null
@@ -40,9 +44,10 @@ class AppUpdater(context: Context) {
     var currentState: State = State(false, "")
         private set
 
-    fun checkAndUpdate() {
+    fun checkForUpdate() {
         if (busy) return
         busy = true
+        availableRelease = null
         publish(State(true, "正在检查更新..."))
         Thread {
             try {
@@ -52,7 +57,33 @@ class AppUpdater(context: Context) {
                     publish(State(false, "当前已是最新版本（v${BuildConfig.VERSION_NAME}）"))
                     return@Thread
                 }
-                publish(State(true, "发现新版本 ${release.tag}，准备下载..."))
+                availableRelease = release
+                busy = false
+                publish(State(false, "发现新版本 ${release.tag}，点击“立即更新”下载安装"))
+                handler.post {
+                    listener?.onUpdateAvailable(
+                        UpdateInfo(release.tag, release.version, BuildConfig.VERSION_NAME),
+                    )
+                }
+            } catch (e: Exception) {
+                busy = false
+                publish(State(false, "检查更新失败：${e.message ?: e.javaClass.simpleName}"))
+            }
+        }.apply { isDaemon = true }.start()
+    }
+
+    /** 用户点击“立即更新”后开始下载并安装 */
+    fun downloadAndInstallUpdate() {
+        val release = availableRelease
+        if (release == null) {
+            publish(State(false, "没有可用的更新信息，请重新检查更新"))
+            return
+        }
+        if (busy) return
+        busy = true
+        publish(State(true, "准备下载 ${release.tag}..."))
+        Thread {
+            try {
                 val file = apkFile()
                 if (file.exists()) file.delete()
                 downloadWithFallback(release.asset, file) { progress, downloaded, total ->
