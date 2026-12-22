@@ -236,6 +236,21 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
         return ch to next
     }
 
+    /**
+     * 超时换源专用：只切到该频道的下一条来源，不循环；已是最后一条时返回 null。
+     * 同时同步菜单里记忆的来源序号。
+     */
+    fun rememberNextSourceForRecovery(channel: ChannelCatalog.MergedChannel, currentIdx: Int): Int? {
+        val next = currentIdx + 1
+        if (next >= channel.sources.size) return null
+        rememberSource[key(channel)] = next
+        if (currentChannel?.let { key(it) == key(channel) } == true) {
+            currentSourceIndex = next
+        }
+        channelAdapter.notifyDataSetChanged()
+        return next
+    }
+
     private fun loadGroup(index: Int, playFirst: Boolean) {
         if (index !in groups.indices) return
         currentGroupIndex = index

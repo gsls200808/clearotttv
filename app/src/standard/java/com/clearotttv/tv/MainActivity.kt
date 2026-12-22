@@ -20,6 +20,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.clearotttv.tv.api.ApiForegroundService
+import com.clearotttv.tv.playback.PlaybackRecovery
 import com.clearotttv.tv.provider.ChannelCatalog
 import com.clearotttv.tv.ui.ChannelOverlayView
 import com.clearotttv.tv.ui.RemoteKeyDispatcher
@@ -39,6 +40,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var remoteKeys: RemoteKeyDispatcher
     private lateinit var channelBanner: TextView
     private lateinit var systemMenu: SystemMenuView
+    private lateinit var recovery: PlaybackRecovery
+    private var currentChannel: ChannelCatalog.MergedChannel? = null
+    private var currentSourceIndex = 0
     private val bannerHandler = Handler(Looper.getMainLooper())
     private val hideBanner = Runnable { channelBanner.visibility = View.GONE }
     private var exitDialog: AlertDialog? = null
@@ -56,6 +60,17 @@ class MainActivity : AppCompatActivity() {
 
         ApiForegroundService.start(this)
 
+        recovery = PlaybackRecovery(
+            handler = bannerHandler,
+            retrySameSource = { retryCurrentSource() },
+            switchToNextSource = { switchToNextSourceForTimeout() },
+            onReconnectAttempt = { attempt ->
+                Toast.makeText(this, "播放中断，正在重连（$attempt/${PlaybackRecovery.MAX_RECONNECT_ATTEMPTS}）", Toast.LENGTH_SHORT).show()
+            },
+            onNoMoreSources = {
+                Toast.makeText(this, "当前已是最后一个来源，不再换源", Toast.LENGTH_SHORT).show()
+            },
+        )
         player = ExoPlayer.Builder(this).build()
         player.addListener(object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
@@ -63,6 +78,15 @@ class MainActivity : AppCompatActivity() {
                     player.seekToDefaultPosition()
                     player.prepare()
                     player.playWhenReady = true
+                    return
+                }
+                recovery.onPlaybackError()
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                when (playbackState) {
+                    Player.STATE_BUFFERING -> recovery.onBufferingStarted()
+                    Player.STATE_READY -> recovery.onPlayable()
                 }
             }
         })
@@ -96,6 +120,8 @@ class MainActivity : AppCompatActivity() {
             Gravity.END,
         ))
         overlay.onPlay = { channel, sourceIndex ->
+            currentChannel = channel
+            currentSourceIndex = sourceIndex
             playEntry(channel.sources[sourceIndex])
             showChannelBanner(channel.name, channel.sources[sourceIndex].providerGroup)
         }
@@ -228,6 +254,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun playEntry(entry: ChannelCatalog.Entry) {
+        recovery.onLoadStarted()
+        loadEntry(entry)
+    }
+
+    private fun loadEntry(entry: ChannelCatalog.Entry) {
         val url = "http://127.0.0.1:${ApiForegroundService.PORT}" +
             "/api/${entry.module}/video.m3u8?vodId=" +
             URLEncoder.encode(entry.vodId, "UTF-8")
@@ -241,9 +272,33 @@ class MainActivity : AppCompatActivity() {
         player.playWhenReady = true
     }
 
+    /** 断线重连：只重新加载当前频道的当前来源 */
+    private fun retryCurrentSource() {
+        val channel = currentChannel ?: return
+        val entry = channel.sources.getOrNull(currentSourceIndex) ?: return
+        loadEntry(entry)
+    }
+
+    /** 超时换源：仅切当前频道的下一个来源，不循环、不换频道 */
+    private fun switchToNextSourceForTimeout(): Boolean {
+        val channel = currentChannel ?: return false
+        val next = overlay.rememberNextSourceForRecovery(channel, currentSourceIndex) ?: return false
+        currentSourceIndex = next
+        val entry = channel.sources[next]
+        playEntry(entry)
+        showChannelBanner(channel.name, entry.providerGroup)
+        Toast.makeText(
+            this,
+            "超时换源：${entry.providerGroup}（${next + 1}/${channel.sources.size}）",
+            Toast.LENGTH_SHORT,
+        ).show()
+        return true
+    }
+
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
 
     override fun onDestroy() {
+        recovery.stop()
         remoteKeys.cancelLongPress()
         bannerHandler.removeCallbacks(hideBanner)
         exitDialog?.dismiss()
