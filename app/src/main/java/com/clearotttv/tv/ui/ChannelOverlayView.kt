@@ -23,6 +23,7 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
     var onPlay: ((ChannelCatalog.MergedChannel, Int) -> Unit)? = null
     var onItemClicked: (() -> Unit)? = null
 
+    private val prefs = context.getSharedPreferences("clearotttv_player", Context.MODE_PRIVATE)
     private val groups: List<Pair<String, List<ChannelCatalog.MergedChannel>>> = ChannelCatalog.mergedByGroup()
     private val channelLocationByNumber = ArrayList<Pair<Int, Int>>()
     private val channelNumberByKey = HashMap<String, Int>()
@@ -144,7 +145,25 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
     }
 
     fun start() {
-        if (currentChannels.isNotEmpty()) selectAndPlay(selectedPosition)
+        if (currentChannels.isEmpty()) return
+        val savedKey = prefs.getString(KEY_LAST_CHANNEL, null)
+        if (savedKey != null) {
+            val restoredGroup = groups.indexOfFirst { (_, channels) -> channels.any { key(it) == savedKey } }
+            if (restoredGroup >= 0) {
+                currentGroupIndex = restoredGroup
+                loadGroup(restoredGroup, false)
+                val restoredPos = currentChannels.indexOfFirst { key(it) == savedKey }
+                if (restoredPos >= 0) {
+                    selectedPosition = restoredPos
+                    selectAndPlay(restoredPos)
+                    refresh()
+                    setGroupSelectionSilently(restoredGroup)
+                    setChannelSelectionSilently(restoredPos)
+                    return
+                }
+            }
+        }
+        selectAndPlay(selectedPosition)
     }
 
     /** 无菜单时换台：当前分组内循环，不跨组 */
@@ -334,6 +353,7 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
         currentSourceIndex = idx
         playingKey = k
         rememberSource[k] = idx
+        prefs.edit().putString(KEY_LAST_CHANNEL, k).apply()
         channelAdapter.notifyDataSetChanged()
         setChannelSelectionSilently(position)
         onPlay?.invoke(ch, idx)
@@ -434,4 +454,8 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
         }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
+
+    private companion object {
+        const val KEY_LAST_CHANNEL = "last_channel_key"
+    }
 }
