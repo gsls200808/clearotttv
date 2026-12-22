@@ -151,10 +151,13 @@ object X5Runtime {
     }
 
     private fun offlineCoreVersion(appContext: Context): Int {
-        val abi = appContext.applicationInfo.primaryCpuAbi.orEmpty()
-        if (abi.startsWith("arm64")) return OFFLINE_CORE_VERSION_ARM64
+        // nativeLibraryDir 即本应用实际安装的 ABI 目录（lib/arm64 或 lib/arm），minSdk 18 也可用
         val dir = appContext.applicationInfo.nativeLibraryDir.orEmpty()
-        return if (dir.contains("arm64")) OFFLINE_CORE_VERSION_ARM64 else OFFLINE_CORE_VERSION_ARM
+        return if (dir.contains("arm64") || dir.contains("aarch64")) {
+            OFFLINE_CORE_VERSION_ARM64
+        } else {
+            OFFLINE_CORE_VERSION_ARM
+        }
     }
 
     private fun initializeInternal(appContext: Context) {
