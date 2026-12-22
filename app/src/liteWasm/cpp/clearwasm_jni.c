@@ -153,6 +153,31 @@ JNIEXPORT jbyteArray JNICALL Java_com_clearotttv_tv_provider_NativeWasm_nativeGa
     return out;
 }
 
+JNIEXPORT jbyteArray JNICALL Java_com_clearotttv_tv_provider_NativeWasm_nativeCmgDecrypt(
+    JNIEnv* env, jobject thiz, jlong handle, jbyteArray input) {
+    (void)thiz;
+    if (!handle || !input) {
+        throw_state(env, "invalid cmg arguments");
+        return NULL;
+    }
+    size_t in_len = 0;
+    uint8_t* in_buf = jbytes_to_buf(env, input, &in_len);
+    if (!in_buf) {
+        throw_state(env, "out of memory");
+        return NULL;
+    }
+    size_t out_len = 0;
+    uint8_t* res = cw_cmg_decrypt((void*)(intptr_t)handle, in_buf, in_len, &out_len);
+    free(in_buf);
+    if (!res) {
+        throw_state(env, cw_last_error());
+        return NULL;
+    }
+    jbyteArray out = buf_to_jbytes(env, res, out_len);
+    cw_free_buf(res);
+    return out;
+}
+
 static jbyteArray call_fields(
     JNIEnv* env, jobject thiz, jlong handle, jobjectArray args, int expected, int kind) {
     (void)thiz;

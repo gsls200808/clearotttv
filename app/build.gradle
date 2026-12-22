@@ -10,8 +10,8 @@ android {
     defaultConfig {
         applicationId "com.clearotttv.tv"
         targetSdk 34
-        versionCode 51
-        versionName "0.2.46"
+        versionCode 52
+        versionName "0.2.47"
         buildConfigField "boolean", "X5_OFFLINE", "false"
         buildConfigField "boolean", "WASM_NATIVE", "false"
     }

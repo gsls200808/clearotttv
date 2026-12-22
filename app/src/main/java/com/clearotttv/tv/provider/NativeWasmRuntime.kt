@@ -12,7 +12,7 @@ import java.util.Comparator
 /**
  * 面向 Android 4.x（无 WebAssembly 的 WebView）的原生 wasm 运行时（wasm3）。
  *
- * 仅用于 liteWasm 制品：覆盖咪咕 p83 / gateway 解密 / mgprtcl replay 与央视频 keygen 签名，
+ * 仅用于 liteWasm 制品：覆盖咪咕 p83 / gateway 解密 / mgprtcl replay、央视频 keygen 签名与 CMG 分片解密，
  * 其余 handler 不支持时快速抛错，不再启动隐藏 WebView。
  */
 object NativeWasmRuntime {
@@ -20,12 +20,16 @@ object NativeWasmRuntime {
     private const val KIND_GATEWAY = 2
     private const val KIND_MGPRTCL = 3
     private const val KIND_KEYGEN = 4
+    private const val KIND_CMG = 5
 
     private const val ASSET_P83 = "js/migu/p83.wasm"
     private const val ASSET_GATEWAY = "js/migu/gateway-crypto.wasm"
     private const val ASSET_MGPRTCL = "js/migu/mgprtcl.wasm"
     private const val ASSET_MG_PATCH = "js/migu/mgprtcl-patch.json"
     private const val ASSET_KEYGEN = "js/ysp/keygen_bg.wasm"
+    private const val ASSET_CMG = "js/ysp/cmg.wasm"
+    private const val ASSET_CMG_JSON = "js/ysp/CMGPlayer.json"
+    private const val ASSET_CMG_DATA = "js/ysp/cmg_data.bin"
 
     private val lock = Any()
     @Volatile private var appContext: Context? = null
@@ -38,6 +42,7 @@ object NativeWasmRuntime {
     private var gatewayHandle = 0L
     private var mgHandle = 0L
     private var keygenHandle = 0L
+    private var cmgHandle = 0L
 
     fun attach(context: Context) {
         appContext = context.applicationContext
@@ -129,15 +134,22 @@ object NativeWasmRuntime {
 
     fun callBytes(context: Context, handler: String, input: ByteArray): ByteArray = synchronized(lock) {
         if (handler == "ysp_cmg_decrypt") {
-            // 与网页端解密失败时的回退行为一致：原样返回分片
-            return input
+            if (input.isEmpty()) return input
+            try {
+                ensureLoadedLocked(context)
+                val out = NativeWasm.nativeCmgDecrypt(cmgHandle, input)
+                if (out == null || out.isEmpty()) input else out
+            } catch (t: Throwable) {
+                throw RuntimeException("native wasm error($handler): ${t.message ?: t.javaClass.simpleName}")
+            }
+        } else {
+            try {
+                ensureLoadedLocked(context)
+            } catch (t: Throwable) {
+                throw RuntimeException("native wasm error($handler): ${t.message ?: t.javaClass.simpleName}")
+            }
+            throw RuntimeException("原生 wasm 运行时不支持二进制 handler: $handler")
         }
-        try {
-            ensureLoadedLocked(context)
-        } catch (t: Throwable) {
-            throw RuntimeException("native wasm error($handler): ${t.message ?: t.javaClass.simpleName}")
-        }
-        throw RuntimeException("原生 wasm 运行时不支持二进制 handler: $handler")
     }
 
     private fun ensureLibraryLocked(): Boolean {
@@ -165,11 +177,17 @@ object NativeWasmRuntime {
             val mg = readAsset(ctx, ASSET_MGPRTCL)
             val patch = buildPatch(readAsset(ctx, ASSET_MG_PATCH))
             val keygen = readAsset(ctx, ASSET_KEYGEN)
+            val cmg = readAsset(ctx, ASSET_CMG)
+            val cmgPatch = buildCmgPatch(
+                readAsset(ctx, ASSET_CMG_JSON),
+                readAsset(ctx, ASSET_CMG_DATA)
+            )
 
             p83Handle = loadOrThrow(KIND_P83, p83, null, "p83")
             gatewayHandle = loadOrThrow(KIND_GATEWAY, gateway, null, "gateway")
             mgHandle = loadOrThrow(KIND_MGPRTCL, mg, patch, "mgprtcl")
             keygenHandle = loadOrThrow(KIND_KEYGEN, keygen, null, "keygen")
+            cmgHandle = loadOrThrow(KIND_CMG, cmg, cmgPatch, "cmg")
             loaded = true
             initError = null
         } catch (t: Throwable) {
@@ -200,6 +218,14 @@ object NativeWasmRuntime {
             buf.putInt(data.size)
             buf.put(data)
         }
+        return buf.array()
+    }
+
+    private fun buildCmgPatch(jsonBytes: ByteArray, dataBytes: ByteArray): ByteArray {
+        val buf = ByteBuffer.allocate(4 + jsonBytes.size + dataBytes.size).order(ByteOrder.LITTLE_ENDIAN)
+        buf.putInt(jsonBytes.size)
+        buf.put(jsonBytes)
+        buf.put(dataBytes)
         return buf.array()
     }
 

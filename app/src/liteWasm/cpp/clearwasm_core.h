@@ -15,6 +15,7 @@ enum {
     CW_KIND_GATEWAY = 2,
     CW_KIND_MGPRTCL = 3,
     CW_KIND_KEYGEN = 4,
+    CW_KIND_CMG = 5,
 };
 
 // 仅用于本地测试：>0 时 p83 的 time() 使用该毫秒时间戳
@@ -48,6 +49,10 @@ uint8_t* cw_mg_replay(void* handle, const uint8_t** args, const size_t* arg_lens
 
 // ysp keygen 签名：yspappid, guid, token, input, ts（version 固定为 v1），返回签名
 uint8_t* cw_keygen_sign(void* handle, const uint8_t** args, const size_t* arg_lens,
+                        size_t* out_len);
+
+// ysp CMG 直播 TS 分片解密（patches 传入 CMGPlayer.json 字节）
+uint8_t* cw_cmg_decrypt(void* handle, const uint8_t* input, size_t input_len,
                         size_t* out_len);
 
 #ifdef __cplusplus

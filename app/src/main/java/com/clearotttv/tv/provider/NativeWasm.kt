@@ -6,6 +6,7 @@ object NativeWasm {
     external fun nativeFree(handle: Long)
     external fun nativeP83Call(handle: Long, funcName: ByteArray, args: Array<ByteArray>): ByteArray?
     external fun nativeGatewayDecrypt(handle: Long, input: ByteArray): ByteArray?
+    external fun nativeCmgDecrypt(handle: Long, input: ByteArray): ByteArray?
     external fun nativeMgReplay(handle: Long, args: Array<ByteArray>): ByteArray?
     external fun nativeKeygenSign(handle: Long, args: Array<ByteArray>): ByteArray?
     external fun nativeLastError(): String

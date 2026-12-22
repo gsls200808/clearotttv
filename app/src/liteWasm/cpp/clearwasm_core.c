@@ -2,14 +2,15 @@
 // 每次调用都重新实例化 wasm 模块，与网页端 migu.js / ysp.js 的行为保持一致。
 #include "clearwasm_core.h"
 #include "wasm3.h"
-
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #if defined(_WIN32) || defined(_WIN64)
+#include <windows.h>
 #include <time.h>
 #else
+#include <sys/time.h>
 // 直接用 bionic 的 time 符号，避免 musl 头文件把 time 重定向为 Android 旧版本不存在的 __time64
 extern long time(long*);
 #endif
@@ -45,6 +46,7 @@ typedef struct ClearWasm {
     size_t wasm_len;
     uint8_t* patches;
     size_t patches_len;
+    void* cmg;
 } ClearWasm;
 
 static char g_last_error[512];
@@ -76,6 +78,14 @@ static uint32_t rd32(const uint8_t* p) {
 }
 
 static void wr32(uint8_t* p, uint32_t v) {
+    memcpy(p, &v, sizeof(v));
+}
+
+static void wr16(uint8_t* p, uint16_t v) {
+    memcpy(p, &v, sizeof(v));
+}
+
+static void wr64(uint8_t* p, uint64_t v) {
     memcpy(p, &v, sizeof(v));
 }
 
@@ -123,6 +133,8 @@ static void inst_close(Inst* in) {
     in->module = NULL;
 }
 
+static int cmg_bind_globals(Inst* in);
+
 static int inst_open(Inst* in, ClearWasm* h) {
     memset(in, 0, sizeof(*in));
     in->holder = h;
@@ -140,6 +152,11 @@ static int inst_open(Inst* in, ClearWasm* h) {
     M3Result r = m3_ParseModule(in->env, &in->module, h->wasm, (uint32_t)h->wasm_len);
     if (r) {
         set_err("wasm parse failed: %s", r ? r : "unknown");
+        in->module = NULL;
+        inst_close(in);
+        return 0;
+    }
+    if (h->kind == CW_KIND_CMG && !cmg_bind_globals(in)) {
         in->module = NULL;
         inst_close(in);
         return 0;
@@ -873,11 +890,927 @@ done:
     return result;
 }
 
+// ---------------- CMG 解密 (ysp_cmg_decrypt) ----------------
+
+#define CMG_MEDIA_TAG "1797697800024"
+#define CMG_MEDIA_TAG_LEN 13
+#define CMG_ACTIVE_URL "https://www.yangshipin.cn"
+#define CMG_ACTIVE_URL_LEN 25
+#define CMG_TAG_EXTEND 2048
+#define CMG_EMVAL_MAX 512
+
+typedef struct {
+    int type;
+    uint8_t* str;
+    size_t len;
+    uint32_t wire;
+} CmgVal;
+
+typedef struct {
+    Inst inst;
+    CmgVal vals[CMG_EMVAL_MAX];
+    uint32_t next_handle;
+    uint32_t temp_ret0;
+    int inited;
+    const uint8_t* json;
+    size_t json_len;
+    char vmp_tag[9];
+    IM3Function fnMalloc;
+    IM3Function fnFree;
+    IM3Function fnJsmalloc;
+    IM3Function fnJsfree;
+    IM3Function fnDynCallVi;
+    IM3Function fnCtors;
+    IM3Function fnInit;
+    IM3Function fnUpdate;
+    IM3Function fnDec[9];
+} CmgState;
+
+static CmgState* cmg_of(Inst* in) {
+    if (!in || !in->holder) return NULL;
+    return (CmgState*)in->holder->cmg;
+}
+
+static int64_t cmg_now_ms(void) {
+    if (g_test_time_ms > 0) return g_test_time_ms;
+#if defined(_WIN32) || defined(_WIN64)
+    FILETIME ft;
+    GetSystemTimeAsFileTime(&ft);
+    uint64_t t = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+    return (int64_t)(t / 10000ULL) - 11644473600000LL;
+#else
+    return (int64_t)time(NULL) * 1000LL;
+#endif
+}
+
+static uint8_t* cmg_mem(Inst* in, size_t* sz_out) {
+    uint8_t* mem = get_mem(in, sz_out);
+    return mem ? mem : NULL;
+}
+
+static CmgVal* cmg_val(CmgState* st, uint32_t h) {
+    if (!st || h == 0 || h >= CMG_EMVAL_MAX) return NULL;
+    if (st->vals[h].type == 0) return NULL;
+    return &st->vals[h];
+}
+
+static int cmg_is_type(CmgState* st, uint32_t h, int type) {
+    CmgVal* v = cmg_val(st, h);
+    return v && v->type == type;
+}
+
+static int cmg_is_str(CmgState* st, uint32_t h, const char* s) {
+    CmgVal* v = cmg_val(st, h);
+    if (!v || v->type != 1) return 0;
+    size_t n = strlen(s);
+    return v->len == n && memcmp(v->str, s, n) == 0;
+}
+
+static uint32_t cmg_new_special(CmgState* st, int type) {
+    for (uint32_t i = 1; i < CMG_EMVAL_MAX; i++) {
+        if (st->vals[i].type == 0) {
+            st->vals[i].type = type;
+            return i;
+        }
+    }
+    return 0;
+}
+
+static uint32_t cmg_new_str(CmgState* st, const uint8_t* p, size_t n) {
+    for (uint32_t i = 1; i < CMG_EMVAL_MAX; i++) {
+        if (st->vals[i].type == 0) {
+            uint8_t* b = (uint8_t*)malloc(n + 1);
+            if (!b) return 0;
+            if (n) memcpy(b, p, n);
+            b[n] = 0;
+            st->vals[i].type = 1;
+            st->vals[i].str = b;
+            st->vals[i].len = n;
+            return i;
+        }
+    }
+    return 0;
+}
+
+static void cmg_free_val(CmgState* st, uint32_t h) {
+    CmgVal* v = cmg_val(st, h);
+    if (!v) return;
+    if (v->type == 1 && v->str) {
+        free(v->str);
+    }
+    memset(v, 0, sizeof(*v));
+}
+
+static void cmg_free_all(CmgState* st) {
+    if (!st) return;
+    for (uint32_t i = 1; i < CMG_EMVAL_MAX; i++) {
+        if (st->vals[i].type == 1 && st->vals[i].str) free(st->vals[i].str);
+    }
+}
+
+static int cmg_read_cstr(Inst* in, uint32_t ptr, const char** out, size_t* out_len) {
+    size_t sz = 0;
+    uint8_t* mem = cmg_mem(in, &sz);
+    if (!mem || ptr >= sz) return 0;
+    *(const uint8_t**)out = mem + ptr;
+    size_t max = sz - ptr;
+    void* z = memchr(mem + ptr, 0, max);
+    *out_len = z ? (size_t)((uint8_t*)z - (mem + ptr)) : max;
+    return 1;
+}
+
+m3ApiRawFunction(cw_cmg_get_temp_ret0) {
+    m3ApiReturnType(uint32_t)
+    Inst* in = (Inst*)_ctx->userdata;
+    CmgState* st = cmg_of(in);
+    m3ApiReturn(st ? st->temp_ret0 : 0);
+}
+
+m3ApiRawFunction(cw_cmg_set_temp_ret0) {
+    m3ApiGetArg(uint32_t, v)
+    Inst* in = (Inst*)_ctx->userdata;
+    CmgState* st = cmg_of(in);
+    if (st) st->temp_ret0 = v;
+    m3ApiSuccess();
+}
+
+m3ApiRawFunction(cw_cmg_gettimeofday) {
+    m3ApiReturnType(uint32_t)
+    m3ApiGetArg(uint32_t, tv)
+    m3ApiGetArg(uint32_t, tz)
+    (void)tz;
+    Inst* in = (Inst*)_ctx->userdata;
+    size_t sz = 0;
+    uint8_t* mem = cmg_mem(in, &sz);
+    int64_t ms = cmg_now_ms();
+    if (mem && tv && (size_t)tv + 8 <= sz) {
+        wr32(mem + tv, (uint32_t)(ms / 1000));
+        wr32(mem + tv + 4, (uint32_t)((ms % 1000) * 1000));
+    }
+    m3ApiReturn(0);
+}
+
+m3ApiRawFunction(cw_cmg_date_now) {
+    m3ApiReturnType(double)
+    m3ApiReturn((double)cmg_now_ms());
+}
+
+m3ApiRawFunction(cw_cmg_is_main_thread) {
+    m3ApiReturnType(uint32_t)
+    m3ApiReturn(1);
+}
+
+m3ApiRawFunction(cw_cmg_get_heap_size) {
+    m3ApiReturnType(uint32_t)
+    Inst* in = (Inst*)_ctx->userdata;
+    size_t sz = 0;
+    cmg_mem(in, &sz);
+    m3ApiReturn((uint32_t)sz);
+}
+
+m3ApiRawFunction(cw_cmg_memcpy_big) {
+    m3ApiReturnType(uint32_t)
+    m3ApiGetArg(uint32_t, dest)
+    m3ApiGetArg(uint32_t, src)
+    m3ApiGetArg(uint32_t, num)
+    Inst* in = (Inst*)_ctx->userdata;
+    size_t sz = 0;
+    uint8_t* mem = cmg_mem(in, &sz);
+    if (!mem || (size_t)dest + num > sz || (size_t)src + num > sz) m3ApiTrap("cmg memcpy bounds");
+    memmove(mem + dest, mem + src, num);
+    m3ApiReturn(dest);
+}
+
+m3ApiRawFunction(cw_cmg_emval_take_value) {
+    m3ApiReturnType(uint32_t)
+    m3ApiGetArg(uint32_t, type_id)
+    m3ApiGetArg(uint32_t, ptr)
+    Inst* in = (Inst*)_ctx->userdata;
+    CmgState* st = cmg_of(in);
+    size_t sz = 0;
+    uint8_t* mem = cmg_mem(in, &sz);
+    uint32_t data_ptr = 0, len = 0;
+    if (mem && ptr && (size_t)ptr + 4 <= sz) data_ptr = rd32(mem + ptr);
+    if (mem && data_ptr && (size_t)data_ptr + 4 <= sz) len = rd32(mem + data_ptr);
+    if (mem && data_ptr && (size_t)data_ptr + 4 + len <= sz) {
+        uint32_t h = cmg_new_str(st, mem + data_ptr + 4, len);
+        m3ApiReturn(h);
+    }
+    (void)type_id;
+    m3ApiReturn(cmg_new_str(st, (const uint8_t*)"", 0));
+}
+
+m3ApiRawFunction(cw_cmg_emval_get_global) {
+    m3ApiReturnType(uint32_t)
+    m3ApiGetArg(uint32_t, ptr)
+    Inst* in = (Inst*)_ctx->userdata;
+    CmgState* st = cmg_of(in);
+    size_t sz = 0;
+    uint8_t* mem = cmg_mem(in, &sz);
+    const char* name = "";
+    size_t len = 0;
+    if (mem && ptr && ptr < sz) {
+        name = (const char*)(mem + ptr);
+        void* z = memchr(mem + ptr, 0, sz - ptr);
+        len = z ? (size_t)((uint8_t*)z - (mem + ptr)) : 0;
+    }
+    if ((len == 8 && memcmp(name, "location", 8) == 0)) {
+        m3ApiReturn(cmg_new_special(st, 2));
+    }
+    if ((len == 8 && memcmp(name, "document", 8) == 0)) {
+        m3ApiReturn(cmg_new_special(st, 3));
+    }
+    m3ApiReturn(cmg_new_special(st, 4));
+}
+
+m3ApiRawFunction(cw_cmg_emval_get_property) {
+    m3ApiReturnType(uint32_t)
+    m3ApiGetArg(uint32_t, obj)
+    m3ApiGetArg(uint32_t, key)
+    Inst* in = (Inst*)_ctx->userdata;
+    CmgState* st = cmg_of(in);
+    CmgVal* kv = cmg_val(st, key);
+    if (!st || !kv || kv->type != 1) m3ApiReturn(0);
+    CmgVal* ov = cmg_val(st, obj);
+    if (!ov) m3ApiReturn(0);
+    if (ov->type == 2) { // location
+        const char* val = "";
+        if (cmg_is_str(st, key, "host") || cmg_is_str(st, key, "hostname")) val = "www.yangshipin.cn";
+        else if (cmg_is_str(st, key, "protocol")) val = "https:";
+        else if (cmg_is_str(st, key, "origin") || cmg_is_str(st, key, "href")) val = "https://www.yangshipin.cn/tv/home";
+        else if (cmg_is_str(st, key, "pathname")) val = "/tv/home";
+        else if (cmg_is_str(st, key, "port") || cmg_is_str(st, key, "search") || cmg_is_str(st, key, "hash")) val = "";
+        m3ApiReturn(cmg_new_str(st, (const uint8_t*)val, strlen(val)));
+    }
+    if (cmg_is_str(st, key, "location")) {
+        m3ApiReturn(cmg_new_special(st, 2));
+    }
+    if (cmg_is_str(st, key, "document")) {
+        m3ApiReturn(cmg_new_special(st, 3));
+    }
+    m3ApiReturn(cmg_new_str(st, (const uint8_t*)"", 0));
+}
+
+m3ApiRawFunction(cw_cmg_emval_as) {
+    m3ApiReturnType(double)
+    m3ApiGetArg(uint32_t, h)
+    m3ApiGetArg(uint32_t, type_id)
+    m3ApiGetArg(uint32_t, out_ptr)
+    (void)type_id;
+    Inst* in = (Inst*)_ctx->userdata;
+    CmgState* st = cmg_of(in);
+    CmgVal* v = cmg_val(st, h);
+    const uint8_t* s = (const uint8_t*)"";
+    size_t len = 0;
+    if (v && v->type == 1) {
+        s = v->str;
+        len = v->len;
+    }
+    uint32_t wire = 0;
+    uint32_t mlen = (uint32_t)len + 5;
+    if (!call_i32(in, st->fnMalloc, 1, &mlen, &wire) || !wire) {
+        m3ApiReturn(0.0);
+    }
+    size_t sz = 0;
+    uint8_t* mem = cmg_mem(in, &sz);
+    if (!mem || (size_t)wire + len + 5 > sz) m3ApiTrap("cmg emval_as bounds");
+    wr32(mem + wire, (uint32_t)len);
+    if (len) memcpy(mem + wire + 4, s, len);
+    mem[wire + 4 + len] = 0;
+    wr32(mem + out_ptr, wire);
+    uint32_t dh = cmg_new_special(st, 5);
+    if (dh) st->vals[dh].wire = wire;
+    m3ApiReturn((double)wire);
+}
+
+m3ApiRawFunction(cw_cmg_emval_run_destructors) {
+    m3ApiGetArg(uint32_t, h)
+    Inst* in = (Inst*)_ctx->userdata;
+    CmgState* st = cmg_of(in);
+    CmgVal* v = cmg_val(st, h);
+    if (v && v->type == 5 && v->wire) {
+        uint32_t p = v->wire;
+        call_void(in, st->fnFree, 1, &p);
+        v->wire = 0;
+    }
+    m3ApiSuccess();
+}
+
+m3ApiRawFunction(cw_cmg_emval_decref) {
+    m3ApiGetArg(uint32_t, h)
+    (void)h;
+    m3ApiSuccess();
+}
+
+m3ApiRawFunction(cw_cmg_asm_const) {
+    m3ApiReturnType(uint32_t)
+    m3ApiGetArg(uint32_t, code)
+    m3ApiGetArg(uint32_t, arg_ptr)
+    (void)code;
+    Inst* in = (Inst*)_ctx->userdata;
+    CmgState* st = cmg_of(in);
+    const char* expr = "";
+    size_t len = 0;
+    cmg_read_cstr(in, arg_ptr, &expr, &len);
+    const char* prop = expr + len;
+    for (const char* p = expr; p < expr + len; p++) {
+        if (*p == '.') prop = p + 1;
+    }
+    size_t plen = (size_t)((expr + len) - prop);
+    uint32_t p = 0;
+    uint32_t mlen = (uint32_t)plen + 1;
+    if (!call_i32(in, st->fnMalloc, 1, &mlen, &p) || !p) m3ApiReturn(0);
+    size_t sz = 0;
+    uint8_t* mem = cmg_mem(in, &sz);
+    if (mem && (size_t)p + plen + 1 <= sz) {
+        memcpy(mem + p, prop, plen);
+        mem[p + plen] = 0;
+    }
+    m3ApiReturn(p);
+}
+
+m3ApiRawFunction(cw_cmg_start_fetch) {
+    m3ApiGetArg(uint32_t, A)
+    Inst* in = (Inst*)_ctx->userdata;
+    CmgState* st = cmg_of(in);
+    size_t sz = 0;
+    uint8_t* mem = cmg_mem(in, &sz);
+    if (!st || !mem || (size_t)A + 120 > sz) m3ApiTrap("cmg fetch bounds");
+    uint32_t flags = rd32(mem + A + 112 + 52);
+    uint32_t cb_ok = rd32(mem + A + 112 + 36);
+    uint32_t len = (uint32_t)st->json_len;
+    uint32_t ptr = 0;
+    if ((flags & 1) && st->json) {
+        if (!call_i32(in, st->fnMalloc, 1, &len, &ptr) || !ptr) m3ApiTrap("cmg fetch malloc");
+        mem = cmg_mem(in, &sz);
+        if (!mem || (size_t)ptr + len > sz) m3ApiTrap("cmg fetch copy");
+        memcpy(mem + ptr, st->json, len);
+    }
+    wr32(mem + A + 12, ptr);
+    wr64(mem + A + 16, st->json_len);
+    wr64(mem + A + 24, 0);
+    wr64(mem + A + 32, st->json_len);
+    wr16(mem + A + 40, 4);
+    mem[A + 42] = 200;
+    mem[A + 43] = 0;
+    memcpy(mem + A + 44, "OK", 3);
+    if (cb_ok) {
+        uint32_t args[2] = { cb_ok, A };
+        if (!call_void(in, st->fnDynCallVi, 2, args)) {
+            m3ApiTrap("cmg fetch callback");
+        }
+    }
+    m3ApiSuccess();
+}
+
+m3ApiRawFunction(cw_cmg_stub_v) {
+    m3ApiSuccess();
+}
+
+m3ApiRawFunction(cw_cmg_stub_i) {
+    m3ApiReturnType(uint32_t)
+    m3ApiReturn(0);
+}
+
+m3ApiRawFunction(cw_cmg_trap) {
+    m3ApiTrap("cmg trap");
+}
+
+static int cmg_link(Inst* in) {
+    M3Result r;
+#define CML(field, fn, sig, ptr) do { \
+    r = m3_LinkRawFunctionEx(in->module, "env", field, sig, fn, in); \
+    if (r) { set_err("cmg link %s: %s", field, r); return 0; } \
+} while (0)
+    CML("e", cw_cmg_get_temp_ret0, "i()", NULL);
+    CML("f", cw_cmg_set_temp_ret0, "v(i)", NULL);
+    CML("g", cw_cmg_gettimeofday, "i(ii)", NULL);
+    CML("h", cw_cmg_stub_v, "v(iiiii)", NULL);
+    CML("i", cw_cmg_date_now, "F()", NULL);
+    CML("j", cw_cmg_stub_v, "v()", NULL);
+    CML("k", cw_cmg_stub_v, "v(ii)", NULL);
+    CML("l", cw_cmg_stub_v, "v(i)", NULL);
+    CML("m", cw_cmg_stub_i, "i(iiiii)", NULL);
+    CML("n", cw_cmg_stub_i, "i(iiii)", NULL);
+    CML("o", cw_cmg_stub_i, "i(i)", NULL);
+    CML("p", cw_cmg_stub_i, "i(iii)", NULL);
+    CML("q", cw_cmg_stub_v, "v()", NULL);
+    CML("r", cw_cmg_start_fetch, "v(i)", NULL);
+    CML("s", cw_cmg_stub_i, "i(i)", NULL);
+    CML("t", cw_cmg_memcpy_big, "i(iii)", NULL);
+    CML("u", cw_cmg_stub_v, "v(ii)", NULL);
+    CML("v", cw_cmg_is_main_thread, "i()", NULL);
+    CML("w", cw_cmg_get_heap_size, "i()", NULL);
+    CML("x", cw_cmg_stub_i, "i(iii)", NULL);
+    CML("y", cw_cmg_stub_i, "i(iiFiiii)", NULL);
+    CML("z", cw_cmg_asm_const, "i(ii)", NULL);
+    CML("A", cw_cmg_trap, "v()", NULL);
+    CML("B", cw_cmg_emval_take_value, "i(ii)", NULL);
+    CML("C", cw_cmg_emval_run_destructors, "v(i)", NULL);
+    CML("D", cw_cmg_emval_get_property, "i(ii)", NULL);
+    CML("E", cw_cmg_emval_get_global, "i(i)", NULL);
+    CML("F", cw_cmg_emval_decref, "v(i)", NULL);
+    CML("G", cw_cmg_emval_as, "F(iii)", NULL);
+    CML("H", cw_cmg_stub_v, "v(i)", NULL);
+    CML("I", cw_cmg_stub_i, "i(ii)", NULL);
+    CML("J", cw_cmg_stub_v, "v(ii)", NULL);
+    CML("K", cw_cmg_stub_v, "v(iii)", NULL);
+    CML("L", cw_cmg_stub_v, "v(ii)", NULL);
+    CML("M", cw_cmg_stub_v, "v(iii)", NULL);
+    CML("N", cw_cmg_stub_v, "v(iiiii)", NULL);
+    CML("O", cw_cmg_stub_v, "v(iii)", NULL);
+    CML("P", cw_cmg_stub_v, "v(ii)", NULL);
+    CML("Q", cw_cmg_stub_v, "v(iiiii)", NULL);
+    CML("R", cw_cmg_stub_i, "i(ii)", NULL);
+    CML("S", cw_cmg_stub_i, "i(ii)", NULL);
+    CML("T", cw_cmg_stub_i, "i(ii)", NULL);
+    CML("U", cw_cmg_stub_v, "v(i)", NULL);
+    CML("V", cw_cmg_stub_i, "i()", NULL);
+    CML("W", cw_cmg_stub_i, "i(i)", NULL);
+    CML("X", cw_cmg_stub_v, "v(iiiiiii)", NULL);
+    CML("Y", cw_cmg_stub_v, "v(iiiiii)", NULL);
+    CML("Z", cw_cmg_stub_v, "v(iiiii)", NULL);
+    CML("_", cw_cmg_stub_v, "v(iiii)", NULL);
+    CML("$", cw_cmg_stub_v, "v(iii)", NULL);
+    CML("aa", cw_cmg_stub_v, "v(i)", NULL);
+#undef CML
+    return 1;
+}
+
+static int cmg_bind_globals(Inst* in) {
+    struct { const char* name; uint32_t val; } gs[] = {
+        { "__table_base", 0 },
+        { "a", 17920 },
+        { "b", 17904 },
+        { "c", 5260816 },
+        { "d", 6309392 },
+    };
+    for (size_t i = 0; i < sizeof(gs) / sizeof(gs[0]); i++) {
+        M3TaggedValue tv;
+        memset(&tv, 0, sizeof(tv));
+        tv.type = c_m3Type_i32;
+        tv.value.i32 = (int32_t)gs[i].val;
+        M3Result r = m3_LinkGlobal(in->module, "env", gs[i].name, &tv);
+        if (r) {
+            set_err("cmg link global %s: %s", gs[i].name, r);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int cmg_find_fns(CmgState* st) {
+    Inst* in = &st->inst;
+#define CMGF(field, name) do { \
+    if (!find_fn(in, name, &st->field)) return 0; \
+} while (0)
+    CMGF(fnMalloc, "Ea");
+    CMGF(fnFree, "Aa");
+    CMGF(fnJsmalloc, "Ca");
+    CMGF(fnJsfree, "Ba");
+    CMGF(fnDynCallVi, "Ha");
+    CMGF(fnCtors, "La");
+    CMGF(fnInit, "ba");
+    CMGF(fnUpdate, "da");
+    CMGF(fnDec[0], "ea");
+    CMGF(fnDec[1], "fa");
+    CMGF(fnDec[2], "ga");
+    CMGF(fnDec[3], "ha");
+    CMGF(fnDec[4], "ia");
+    CMGF(fnDec[5], "ja");
+    CMGF(fnDec[6], "ka");
+    CMGF(fnDec[7], "la");
+    CMGF(fnDec[8], "ma");
+#undef CMGF
+    return 1;
+}
+
+static void cmg_close(ClearWasm* h) {
+    CmgState* st = (CmgState*)h->cmg;
+    if (!st) return;
+    if (st->inited && st->inst.module) {
+        // 无需显式 Uninit，直接销毁 runtime 即可
+    }
+    cmg_free_all(st);
+    inst_close(&st->inst);
+    free(st);
+    h->cmg = NULL;
+}
+
+static int cmg_ensure(ClearWasm* h, CmgState** out) {
+    if (h->cmg) {
+        *out = (CmgState*)h->cmg;
+        return 1;
+    }
+    if (!h->patches || h->patches_len < 4) {
+        set_err("cmg patches missing");
+        return 0;
+    }
+    uint32_t json_len = rd32(h->patches);
+    if ((size_t)json_len + 4 > h->patches_len) {
+        set_err("cmg patches invalid");
+        return 0;
+    }
+    const uint8_t* data_blob = h->patches + 4 + json_len;
+    size_t data_blob_len = h->patches_len - 4 - json_len;
+    if (data_blob_len != 378592) {
+        set_err("cmg data blob invalid: %zu", data_blob_len);
+        return 0;
+    }
+    CmgState* st = (CmgState*)calloc(1, sizeof(CmgState));
+    if (!st) {
+        set_err("cmg state oom");
+        return 0;
+    }
+    st->json = h->patches + 4;
+    st->json_len = json_len;
+    st->next_handle = 1;
+    h->cmg = st;
+    if (!inst_open(&st->inst, h)) goto fail;
+    if (!cmg_link(&st->inst)) goto fail;
+    {
+        size_t init_sz = 0;
+        uint8_t* init_mem = cmg_mem(&st->inst, &init_sz);
+        if (!init_mem || init_sz < 17908) {
+            set_err("cmg memory too small");
+            goto fail;
+        }
+        // 与 Emscripten 启动时两次 dynamicAlloc 后的堆顶保持一致
+        wr32(init_mem + 17904, 6687984);
+        // 加载 worker preRun 重定位后的 eb 程序数据
+        memcpy(init_mem + 6309392, data_blob, data_blob_len);
+    }
+    if (!cmg_find_fns(st)) goto fail;
+    if (!call_void(&st->inst, st->fnCtors, 0, NULL)) goto fail;
+    uint32_t tagp = 0;
+    uint32_t tag_sz = CMG_MEDIA_TAG_LEN + CMG_TAG_EXTEND;
+    if (!call_i32(&st->inst, st->fnJsmalloc, 1, &tag_sz, &tagp) || !tagp) {
+        set_err("cmg jsmalloc init failed");
+        goto fail;
+    }
+    size_t sz = 0;
+    uint8_t* mem = cmg_mem(&st->inst, &sz);
+    if (!mem || (size_t)tagp + tag_sz > sz) {
+        set_err("cmg init buffer bounds");
+        goto fail;
+    }
+    memset(mem + tagp, 0, tag_sz);
+    memcpy(mem + tagp, CMG_MEDIA_TAG, CMG_MEDIA_TAG_LEN);
+    uint32_t ret = 0;
+    int ok = call_i32(&st->inst, st->fnInit, 1, &tagp, &ret);
+    uint32_t free_p = tagp;
+    call_void(&st->inst, st->fnJsfree, 1, &free_p);
+    if (!ok) goto fail;
+    st->inited = 1;
+    *out = st;
+    return 1;
+fail:
+    cmg_close(h);
+    return 0;
+}
+
+static void cmg_update_player(CmgState* st) {
+    Inst* in = &st->inst;
+    uint32_t tagp = 0;
+    uint32_t tag_sz = CMG_MEDIA_TAG_LEN + CMG_TAG_EXTEND;
+    if (!call_i32(in, st->fnJsmalloc, 1, &tag_sz, &tagp) || !tagp) return;
+    size_t sz = 0;
+    uint8_t* mem = cmg_mem(in, &sz);
+    if (mem && (size_t)tagp + tag_sz <= sz) {
+        memset(mem + tagp, 0, tag_sz);
+        memcpy(mem + tagp, CMG_MEDIA_TAG, CMG_MEDIA_TAG_LEN);
+        uint32_t ret = 0;
+        if (call_i32(in, st->fnUpdate, 1, &tagp, &ret) && ret != 0) {
+            snprintf(st->vmp_tag, sizeof(st->vmp_tag), "%08x", ret);
+        }
+    }
+    uint32_t free_p = tagp;
+    call_void(in, st->fnJsfree, 1, &free_p);
+}
+
+static int cmg_nal_decrypt(CmgState* st, const uint8_t* data, size_t len, uint8_t** out, size_t* out_len) {
+    *out = NULL;
+    *out_len = 0;
+    if (!st || !data || len == 0) return 0;
+    if (!st->inited) return 0;
+    Inst* in = &st->inst;
+    uint32_t data_ptr = 0;
+    uint32_t alloc_sz = (uint32_t)len + CMG_TAG_EXTEND;
+    if (!call_i32(in, st->fnJsmalloc, 1, &alloc_sz, &data_ptr) || !data_ptr) return 0;
+    size_t sz = 0;
+    uint8_t* mem = cmg_mem(in, &sz);
+    if (!mem || (size_t)data_ptr + alloc_sz > sz) return 0;
+    memcpy(mem + data_ptr, data, len);
+    memcpy(mem + data_ptr + len, CMG_ACTIVE_URL, CMG_ACTIVE_URL_LEN);
+    uint32_t tag_ptr = 0;
+    uint32_t tag_sz = CMG_MEDIA_TAG_LEN;
+    if (!call_i32(in, st->fnJsmalloc, 1, &tag_sz, &tag_ptr) || !tag_ptr) {
+        uint32_t p = data_ptr;
+        call_void(in, st->fnJsfree, 1, &p);
+        return 0;
+    }
+    mem = cmg_mem(in, &sz);
+    if (!mem || (size_t)tag_ptr + CMG_MEDIA_TAG_LEN > sz) {
+        uint32_t p = data_ptr;
+        call_void(in, st->fnJsfree, 1, &p);
+        return 0;
+    }
+    memcpy(mem + tag_ptr, CMG_MEDIA_TAG, CMG_MEDIA_TAG_LEN);
+    uint32_t ulen = (uint32_t)len;
+    uint32_t extra = CMG_ACTIVE_URL_LEN;
+    int failed = 0;
+    size_t tlen = strnlen(st->vmp_tag, 8);
+    for (size_t k = 0; k < tlen && k < 8; k++) {
+        char ch = st->vmp_tag[k];
+        if (ch < '0' || ch > '6') continue;
+        uint32_t args[4] = { tag_ptr, data_ptr, ulen, extra };
+        if (!call_i32(in, st->fnDec[7 - k], 4, args, NULL)) {
+            failed = 1;
+            break;
+        }
+    }
+    uint32_t outlen = 0;
+    if (!failed) {
+        uint32_t args[4] = { tag_ptr, data_ptr, ulen, extra };
+        if (!call_i32(in, st->fnDec[8], 4, args, &outlen)) failed = 1;
+    }
+    if (!failed && outlen > 0 && (size_t)outlen <= (size_t)len + CMG_TAG_EXTEND) {
+        mem = cmg_mem(in, &sz);
+        if (mem && (size_t)data_ptr + outlen <= sz) {
+            uint8_t* res = (uint8_t*)malloc(outlen);
+            if (res) {
+                memcpy(res, mem + data_ptr, outlen);
+                *out = res;
+                *out_len = outlen;
+            }
+        }
+    }
+    uint32_t p = tag_ptr;
+    call_void(in, st->fnJsfree, 1, &p);
+    p = data_ptr;
+    call_void(in, st->fnJsfree, 1, &p);
+    return 1;
+}
+
+typedef struct {
+    uint32_t flat_start;
+    uint32_t len;
+    uint32_t ts_start;
+} CmgChunk;
+
+typedef struct {
+    uint32_t start;
+    uint32_t sc_pos;
+} CmgNal;
+
+static int cmg_parse_psi(const uint8_t* ts, size_t len, int* out_pid) {
+    int pmt_pid = -1, video_pid = -1;
+    for (size_t off = 0; off + 188 <= len; off += 188) {
+        if (ts[off] != 0x47) continue;
+        int pusi = (ts[off + 1] & 0x40) != 0;
+        int pid = ((ts[off + 1] & 0x1f) << 8) | ts[off + 2];
+        int afc = (ts[off + 3] >> 4) & 3;
+        if (afc == 2 || !pusi) continue;
+        size_t p = off + 4;
+        if (afc == 3) {
+            if (p >= off + 188) continue;
+            p += 1 + ts[p];
+        }
+        if (p >= off + 188) continue;
+        const uint8_t* payload = ts + p;
+        size_t plen = off + 188 - p;
+        if (pid == 0) {
+            if (plen < 1) continue;
+            size_t q = 1 + payload[0];
+            if (q + 8 > plen) continue;
+            size_t sec_len = ((payload[q + 1] & 0x0f) << 8) | payload[q + 2];
+            size_t end = plen;
+            if (q + 3 + sec_len >= 4) {
+                size_t e2 = q + 3 + sec_len - 4;
+                if (e2 < end) end = e2;
+            }
+            q += 8;
+            while (q + 4 <= end) {
+                int prog = (payload[q] << 8) | payload[q + 1];
+                if (prog != 0) pmt_pid = ((payload[q + 2] & 0x1f) << 8) | payload[q + 3];
+                q += 4;
+            }
+        } else if (pid == pmt_pid && pmt_pid >= 0) {
+            if (plen < 1) continue;
+            size_t q = 1 + payload[0];
+            if (q + 12 > plen) continue;
+            size_t sec_len = ((payload[q + 1] & 0x0f) << 8) | payload[q + 2];
+            size_t prog_info_len = ((payload[q + 10] & 0x0f) << 8) | payload[q + 11];
+            q += 12 + prog_info_len;
+            size_t end = plen;
+            if (3 + (size_t)payload[0] + sec_len >= 4) {
+                size_t e2 = 3 + (size_t)payload[0] + sec_len - 4;
+                if (e2 < end) end = e2;
+            }
+            while (q + 5 <= end) {
+                int stype = payload[q];
+                int epid = ((payload[q + 1] & 0x1f) << 8) | payload[q + 2];
+                size_t es_len = ((payload[q + 3] & 0x0f) << 8) | payload[q + 4];
+                if (stype == 0x1b || stype == 0x24) video_pid = epid;
+                q += 5 + es_len;
+            }
+        }
+    }
+    if (video_pid < 0) {
+        for (size_t off = 0; off + 188 <= len; off += 188) {
+            if (ts[off] != 0x47) continue;
+            int pusi = (ts[off + 1] & 0x40) != 0;
+            if (!pusi) continue;
+            int afc = (ts[off + 3] >> 4) & 3;
+            if (afc == 2) continue;
+            size_t p = off + 4;
+            if (afc == 3) {
+                if (p >= off + 188) continue;
+                p += 1 + ts[p];
+            }
+            if (p + 4 > off + 188) continue;
+            if (ts[p] == 0 && ts[p + 1] == 0 && ts[p + 2] == 1) {
+                int sid = ts[p + 3];
+                if (sid >= 0xe0 && sid <= 0xef) {
+                    video_pid = ((ts[off + 1] & 0x1f) << 8) | ts[off + 2];
+                    break;
+                }
+            }
+        }
+    }
+    *out_pid = video_pid;
+    return video_pid >= 0;
+}
+
+uint8_t* cw_cmg_decrypt(void* handle, const uint8_t* input, size_t input_len, size_t* out_len) {
+    *out_len = 0;
+    ClearWasm* h = (ClearWasm*)handle;
+    if (!h || h->kind != CW_KIND_CMG || !input || input_len == 0) return NULL;
+    CmgState* st = NULL;
+    if (!cmg_ensure(h, &st)) return NULL;
+    uint8_t* result = (uint8_t*)malloc(input_len);
+    if (!result) {
+        set_err("cmg output oom");
+        return NULL;
+    }
+    memcpy(result, input, input_len);
+    *out_len = input_len;
+    int video_pid = -1;
+    if (!cmg_parse_psi(input, input_len, &video_pid)) return result;
+
+    size_t max_pkts = input_len / 188 + 2;
+    CmgChunk* chunks = (CmgChunk*)malloc(max_pkts * sizeof(CmgChunk));
+    uint8_t* flat = (uint8_t*)malloc(input_len);
+    if (!chunks || !flat) {
+        free(chunks);
+        free(flat);
+        return result;
+    }
+    size_t nchunks = 0;
+    uint32_t flat_len = 0;
+    int cur_active = 0;
+    uint32_t cur_remaining = 0;
+    for (size_t off = 0; off + 188 <= input_len; off += 188) {
+        if (input[off] != 0x47) continue;
+        int pusi = (input[off + 1] & 0x40) != 0;
+        int pid = ((input[off + 1] & 0x1f) << 8) | input[off + 2];
+        int afc = (input[off + 3] >> 4) & 3;
+        if (pid != video_pid) continue;
+        if (afc == 2) continue;
+        size_t p = off + 4;
+        if (afc == 3) {
+            if (p >= off + 188) continue;
+            p += 1 + input[p];
+        }
+        if (p >= off + 188) continue;
+        size_t payload_start = p;
+        size_t avail = off + 188 - p;
+        if (pusi) {
+            cur_active = 0;
+            if (avail < 9) continue;
+            size_t pes_len = ((size_t)input[p + 4] << 8) | input[p + 5];
+            size_t hdr_len = input[p + 8];
+            size_t data_start = p + 9 + hdr_len;
+            if (data_start > off + 188) continue;
+            cur_active = 1;
+            cur_remaining = pes_len > 0 ? (uint32_t)(pes_len > 3 + hdr_len ? pes_len - 3 - hdr_len : 0) : 0xffffffffu;
+            size_t max_take = off + 188 - data_start;
+            size_t take = max_take;
+            if (take > cur_remaining) take = cur_remaining;
+            if (take > 0) {
+                chunks[nchunks].flat_start = flat_len;
+                chunks[nchunks].len = (uint32_t)take;
+                chunks[nchunks].ts_start = (uint32_t)data_start;
+                nchunks++;
+                memcpy(flat + flat_len, input + data_start, take);
+                flat_len += (uint32_t)take;
+                cur_remaining -= (uint32_t)take;
+            }
+            if (cur_remaining == 0) cur_active = 0;
+        } else if (cur_active) {
+            size_t take = avail;
+            if (take > cur_remaining) take = cur_remaining;
+            if (take > 0) {
+                chunks[nchunks].flat_start = flat_len;
+                chunks[nchunks].len = (uint32_t)take;
+                chunks[nchunks].ts_start = (uint32_t)payload_start;
+                nchunks++;
+                memcpy(flat + flat_len, input + payload_start, take);
+                flat_len += (uint32_t)take;
+                cur_remaining -= (uint32_t)take;
+            }
+            if (cur_remaining == 0) cur_active = 0;
+        }
+    }
+    if (flat_len == 0) {
+        free(chunks);
+        free(flat);
+        return result;
+    }
+    size_t nal_cap = flat_len / 3 + 4;
+    CmgNal* nals = (CmgNal*)malloc(nal_cap * sizeof(CmgNal));
+    if (!nals) {
+        free(chunks);
+        free(flat);
+        return result;
+    }
+    size_t nnals = 0;
+    size_t i = 0;
+    while (i + 3 < flat_len) {
+        if (flat[i] == 0 && flat[i + 1] == 0) {
+            size_t start = 0;
+            if (flat[i + 2] == 1) start = i + 3;
+            else if (flat[i + 2] == 0 && flat[i + 3] == 1) start = i + 4;
+            if (start) {
+                if (nnals < nal_cap) {
+                    nals[nnals].start = (uint32_t)start;
+                    nals[nnals].sc_pos = (uint32_t)i;
+                    nnals++;
+                }
+                i = start;
+                continue;
+            }
+        }
+        i++;
+    }
+    int is_live_decode = 0;
+    for (size_t k = 0; k < nnals; k++) {
+        uint32_t start = nals[k].start;
+        uint32_t next_sc = k + 1 < nnals ? nals[k + 1].sc_pos : flat_len;
+        uint32_t end = next_sc;
+        while (end > start && flat[end - 1] == 0 && k + 1 < nnals) end--;
+        if (end <= start) continue;
+        int type = flat[start] & 0x1f;
+        cmg_update_player(st);
+        if (type == 7) {
+            if (!is_live_decode) {
+                uint8_t b2 = end - start > 2 ? flat[start + 2] : 0;
+                is_live_decode = ((b2 & 3) == 1 || (b2 & 3) == 2);
+            }
+            uint8_t* out = NULL;
+            size_t olen = 0;
+            cmg_nal_decrypt(st, flat + start, end - start, &out, &olen);
+            free(out);
+            if (end - start > 2) flat[start + 2] = 0;
+        } else if ((type == 1 || type == 5) && is_live_decode) {
+            uint8_t* out = NULL;
+            size_t olen = 0;
+            if (!cmg_nal_decrypt(st, flat + start, end - start, &out, &olen)) {
+                free(out);
+                continue;
+            }
+            if (olen == 0) {
+                free(out);
+                continue;
+            }
+            uint32_t available = next_sc - start;
+            if (olen > available) {
+                free(out);
+                continue;
+            }
+            if (start + olen > flat_len) {
+                free(out);
+                continue;
+            }
+            memcpy(flat + start, out, olen);
+            if (olen < end - start) memset(flat + start + olen, 0, end - start - olen);
+            free(out);
+        }
+    }
+    for (size_t c = 0; c < nchunks; c++) {
+        memcpy(result + chunks[c].ts_start, flat + chunks[c].flat_start, chunks[c].len);
+    }
+    free(nals);
+    free(chunks);
+    free(flat);
+    return result;
+}
+
 // ---------------- 生命周期 ----------------
 
 void* cw_load(int kind, const uint8_t* wasm, size_t wasm_len,
               const uint8_t* patches, size_t patches_len) {
-    if (kind < CW_KIND_P83 || kind > CW_KIND_KEYGEN || !wasm || wasm_len < 8) {
+    if (kind < CW_KIND_P83 || kind > CW_KIND_CMG || !wasm || wasm_len < 8) {
         set_err("invalid module");
         return NULL;
     }
@@ -908,6 +1841,7 @@ void* cw_load(int kind, const uint8_t* wasm, size_t wasm_len,
 void cw_free(void* handle) {
     ClearWasm* h = (ClearWasm*)handle;
     if (!h) return;
+    cmg_close(h);
     free(h->wasm);
     free(h->patches);
     free(h);
