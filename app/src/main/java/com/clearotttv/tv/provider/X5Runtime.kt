@@ -41,9 +41,9 @@ object X5Runtime {
     private const val INSTALL_FOR_PREINIT_CALLBACK = 243
     private const val INSTALL_ALREADY_LOCAL = -502
 
-    // 兼容 Android 5.0+ 的免费离线内核版本（arm64 与 armeabi 版本号不同）
-    private const val OFFLINE_CORE_VERSION_ARM64 = 46515
-    private const val OFFLINE_CORE_VERSION_ARM = 46514
+    // 兼容 Android 5.x 的离线内核版本（较新内核仅含 DT_GNU_HASH，Android 5.x linker 无法加载）
+    private const val OFFLINE_CORE_VERSION_ARM64 = 45735
+    private const val OFFLINE_CORE_VERSION_ARM = 45714
     private const val OFFLINE_CORE_FILE = "libx5core.so"
     private const val PREFS_NAME = "x5_runtime"
     private const val KEY_OFFLINE_INSTALLED = "offline_installed_version"
@@ -176,6 +176,31 @@ object X5Runtime {
             .apply()
     }
 
+    /** 离线内核版本切换（包括降级）时清理 TBS 旧内核与状态，避免 TBS 拒绝覆盖或继续加载旧内核。 */
+    private fun resetTbsStorageIfVersionChanged(appContext: Context) {
+        val coreVersion = offlineCoreVersion(appContext)
+        val installed = installedCoreVersion(appContext)
+        val recorded = offlineInstalledRecord(appContext)
+        if ((installed != 0 && installed != coreVersion) ||
+            (recorded != 0 && recorded != coreVersion)
+        ) {
+            Log.i(TAG, "offline core changed: installed=$installed recorded=$recorded target=$coreVersion, reset TBS storage")
+            runCatching {
+                QbSdk.getTbsFolderDir(appContext)?.takeIf { it.exists() }?.deleteRecursively()
+            }.onFailure { Log.w(TAG, "reset tbs folder failed", it) }
+            runCatching {
+                val prefsDir = File(appContext.applicationInfo.dataDir, "shared_prefs")
+                prefsDir.listFiles()?.forEach { file ->
+                    if (file.name.contains("tbs", ignoreCase = true)) file.delete()
+                }
+                appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .remove(KEY_OFFLINE_INSTALLED)
+                    .commit()
+            }.onFailure { Log.w(TAG, "reset tbs prefs failed", it) }
+        }
+    }
+
     private fun initializeInternal(appContext: Context) {
         if (started) {
             publish()
@@ -192,10 +217,15 @@ object X5Runtime {
         publish()
 
         try {
+            if (BuildConfig.X5_OFFLINE) {
+                resetTbsStorageIfVersionChanged(appContext)
+            }
             // 电视通常是网线连接，不能按“仅 WiFi 下载”的默认策略处理。
             QbSdk.setDownloadWithoutWifi(true)
-            // 低于 202112 的内核版本仍可能缺少 WebAssembly/现代 JS 支持。
-            QbSdk.setCoreMinVersion(QbSdk.CORE_VER_ENABLE_202112)
+            if (!BuildConfig.X5_OFFLINE) {
+                // 低于 202112 的内核版本仍可能缺少 WebAssembly/现代 JS 支持；离线包为了兼容 Android 5.x 使用旧内核。
+                QbSdk.setCoreMinVersion(QbSdk.CORE_VER_ENABLE_202112)
+            }
             val settings = HashMap<String, Any>()
             settings[TbsCoreSettings.TBS_SETTINGS_USE_PRIVATE_CLASSLOADER] = true
             settings[TbsCoreSettings.TBS_SETTINGS_USE_SPEEDY_CLASSLOADER] = true
@@ -217,7 +247,7 @@ object X5Runtime {
                     if (active) return
                     if (BuildConfig.X5_OFFLINE &&
                         errCode != DOWNLOAD_SUCCESS &&
-                        installedCoreVersion(appContext) >= offlineCoreVersion(appContext)
+                        installedCoreVersion(appContext) == offlineCoreVersion(appContext)
                     ) {
                         // 离线包已装好本地内核，忽略 TBS 在线更新检查的失败回调
                         return
@@ -380,7 +410,7 @@ object X5Runtime {
                 val coreVersion = offlineCoreVersion(appContext)
                 val installed = installedCoreVersion(appContext)
                 val recorded = offlineInstalledRecord(appContext)
-                if (installed < coreVersion && recorded < coreVersion) {
+                if (installed != coreVersion && recorded != coreVersion) {
                     val kernel = offlineKernelFile(appContext)
                     if (kernel != null) {
                         installOfflineCore(appContext, kernel)
@@ -398,7 +428,7 @@ object X5Runtime {
                 // 本地已有离线内核或已交给 TBS 安装，禁止再触发在线下载
                 requestPending = false
                 downloadRequested = true
-                lastMessage = if (installed >= coreVersion) {
+                lastMessage = if (installed == coreVersion) {
                     "正在加载本地 X5 内核..."
                 } else {
                     "正在激活本地 X5 内核..."
@@ -536,8 +566,8 @@ object X5Runtime {
             installing -> publish()
             BuildConfig.X5_OFFLINE -> {
                 val coreVersion = offlineCoreVersion(appContext)
-                if (installedCoreVersion(appContext) >= coreVersion ||
-                    offlineInstalledRecord(appContext) >= coreVersion
+                if (installedCoreVersion(appContext) == coreVersion ||
+                    offlineInstalledRecord(appContext) == coreVersion
                 ) {
                     installReady = true
                     needsRestart = true
