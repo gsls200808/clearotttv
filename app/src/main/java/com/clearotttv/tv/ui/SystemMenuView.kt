@@ -24,6 +24,7 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.TextView
+import com.clearotttv.tv.BuildConfig
 import com.clearotttv.tv.api.ApiForegroundService
 import com.clearotttv.tv.provider.Diagnostics
 import com.clearotttv.tv.provider.X5Runtime
@@ -182,6 +183,7 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
     private fun showWebViewDialog(check: Diagnostics.WebViewCheck) {
         val dialog = Dialog(context)
         var restartReady = false
+        val needsX5Apk = check.needsInstall && Build.VERSION.SDK_INT < 23 && !BuildConfig.X5_OFFLINE
 
         val title = TextView(context).apply {
             text = "WebView 诊断"
@@ -199,12 +201,16 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTextColor(0xFF93C5FD.toInt())
             visibility = if (check.needsInstall) VISIBLE else GONE
-            text = if (check.needsInstall) "点击“安装 X5 内核”后按提示操作" else ""
+            text = when {
+                needsX5Apk -> "请下载带 X5 的安装包（文件名含 -x5-）"
+                check.needsInstall -> "点击“安装 X5 内核”后按提示操作"
+                else -> ""
+            }
         }
         val installButton = Button(context).apply {
             text = "安装 X5 内核"
             isFocusable = true
-            visibility = if (check.needsInstall) VISIBLE else GONE
+            visibility = if (check.needsInstall && !needsX5Apk) VISIBLE else GONE
             setOnClickListener {
                 if (restartReady) {
                     restartApp()
@@ -245,7 +251,11 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
                 handler.post {
                     if (!dialog.isShowing) return@post
                     statusText.visibility = VISIBLE
-                    statusText.text = status.message
+                    statusText.text = if (needsX5Apk) {
+                        "请下载带 X5 的安装包（文件名含 -x5-）\n${status.message}"
+                    } else {
+                        status.message
+                    }
                     if (status.installReady && status.initialized) {
                         restartReady = true
                         installButton.isEnabled = true
@@ -254,6 +264,10 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
                         restartReady = true
                         installButton.isEnabled = true
                         installButton.text = "重启应用"
+                    } else if (status.installing) {
+                        restartReady = false
+                        installButton.isEnabled = false
+                        installButton.text = "安装中..."
                     } else if (status.downloading) {
                         restartReady = false
                         installButton.isEnabled = false

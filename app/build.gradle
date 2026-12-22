@@ -10,17 +10,28 @@ android {
     defaultConfig {
         applicationId "com.clearotttv.tv"
         targetSdk 34
-        versionCode 36
-        versionName "0.2.31"
+        versionCode 37
+        versionName "0.2.32"
+        buildConfigField "boolean", "X5_OFFLINE", "false"
+    }
+
+    buildFeatures {
+        buildConfig true
     }
 
     // standard: 安卓 5.0(API 21)+，Media3/ExoPlayer 播放
+    // standardX5: 同 standard，内置离线 X5 内核（arm64-v8a / armeabi-v7a），用于 Android 5.x 等无法在线下载内核的设备
     // lite: 安卓 4.3(API 18)+，系统 VideoView 播放，无 AndroidX 依赖
     flavorDimensions 'edition'
     productFlavors {
         standard {
             dimension 'edition'
             minSdk 21
+        }
+        standardX5 {
+            dimension 'edition'
+            minSdk 21
+            buildConfigField "boolean", "X5_OFFLINE", "true"
         }
         lite {
             dimension 'edition'
@@ -46,6 +57,14 @@ android {
         }
     }
 
+    packaging {
+        jniLibs {
+            // X5 离线内核以 libx5core.so 形式随对应 ABI 分包，必须解压到 nativeLibraryDir 才能读取
+            useLegacyPackaging true
+            keepDebugSymbols.add('**/libx5core.so')
+        }
+    }
+
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
@@ -66,4 +85,10 @@ dependencies {
     standardImplementation 'androidx.media3:media3-exoplayer:1.2.1'
     standardImplementation 'androidx.media3:media3-exoplayer-hls:1.2.1'
     standardImplementation 'androidx.media3:media3-ui:1.2.1'
+
+    standardX5Implementation 'androidx.core:core-ktx:1.12.0'
+    standardX5Implementation 'androidx.appcompat:appcompat:1.6.1'
+    standardX5Implementation 'androidx.media3:media3-exoplayer:1.2.1'
+    standardX5Implementation 'androidx.media3:media3-exoplayer-hls:1.2.1'
+    standardX5Implementation 'androidx.media3:media3-ui:1.2.1'
 }

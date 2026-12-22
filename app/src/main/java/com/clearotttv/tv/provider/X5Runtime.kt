@@ -1,13 +1,16 @@
 package com.clearotttv.tv.provider
 
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.clearotttv.tv.BuildConfig
 import com.tencent.smtt.export.external.TbsCoreSettings
 import com.tencent.smtt.sdk.QbSdk
 import com.tencent.smtt.sdk.TbsDownloader
 import com.tencent.smtt.sdk.TbsListener
+import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -19,6 +22,9 @@ import java.util.concurrent.CopyOnWriteArrayList
  * TBS 限制：每个进程最多只能发起一次内核下载（重复调用 startDownload 会回调 127），
  * QbSdk.reset 每个进程也最多调用一次。因此 initX5Environment 只调用一次，
  * 手动安装只在当前进程尚未发起过下载时才会触发。
+ *
+ * standardX5 安装包内置离线内核（assets 中以 jniLibs 形式按 ABI 分发），
+ * 用于 Android 5.x 等 TBS 已停止在线下发内核的设备。
  */
 object X5Runtime {
     private const val TAG = "X5Runtime"
@@ -29,14 +35,22 @@ object X5Runtime {
     private const val STARTDOWNLOAD_OUT_OF_MAXTIME = 127
     private const val DOWNLOAD_CANCEL_REQUESTING = 133
     private const val DOWNLOAD_NO_NEED_REQUEST = -122
+    private const val DOWNLOAD_URL_EMPTY = -124
     private const val DOWNLOAD_FLOW_CANCEL = -134
     private const val INSTALL_SUCCESS = 200
     private const val INSTALL_FOR_PREINIT_CALLBACK = 243
+    private const val INSTALL_ALREADY_LOCAL = -502
+
+    // 兼容 Android 5.0+ 的免费离线内核版本（arm64 与 armeabi 版本号不同）
+    private const val OFFLINE_CORE_VERSION_ARM64 = 46515
+    private const val OFFLINE_CORE_VERSION_ARM = 46514
+    private const val OFFLINE_CORE_FILE = "libx5core.so"
 
     data class Status(
         val active: Boolean,
         val initialized: Boolean,
         val downloading: Boolean,
+        val installing: Boolean,
         val progress: Int,
         val version: Int,
         val installReady: Boolean,
@@ -66,6 +80,9 @@ object X5Runtime {
     private var resetTried = false
 
     @Volatile
+    private var offlineInstalling = false
+
+    @Volatile
     var active: Boolean = false
         private set
 
@@ -75,6 +92,10 @@ object X5Runtime {
 
     @Volatile
     var downloading: Boolean = false
+        private set
+
+    @Volatile
+    var installing: Boolean = false
         private set
 
     @Volatile
@@ -107,7 +128,7 @@ object X5Runtime {
     }
 
     fun status(): Status = Status(
-        active, initialized, downloading, progress, version, installReady, needsRestart, lastMessage,
+        active, initialized, downloading, installing, progress, version, installReady, needsRestart, lastMessage,
     )
 
     /** 应用启动时调用；重复调用不会重复初始化。 */
@@ -120,6 +141,22 @@ object X5Runtime {
         handleInstall(context.applicationContext)
     }
 
+    private fun installedCoreVersion(appContext: Context): Int =
+        runCatching { QbSdk.getTbsVersion(appContext) }.getOrDefault(0)
+
+    private fun offlineKernelFile(appContext: Context): File? {
+        val dir = appContext.applicationInfo.nativeLibraryDir ?: return null
+        val file = File(dir, OFFLINE_CORE_FILE)
+        return if (file.isFile && file.length() > 1024 * 1024) file else null
+    }
+
+    private fun offlineCoreVersion(appContext: Context): Int {
+        val abi = appContext.applicationInfo.primaryCpuAbi.orEmpty()
+        if (abi.startsWith("arm64")) return OFFLINE_CORE_VERSION_ARM64
+        val dir = appContext.applicationInfo.nativeLibraryDir.orEmpty()
+        return if (dir.contains("arm64")) OFFLINE_CORE_VERSION_ARM64 else OFFLINE_CORE_VERSION_ARM
+    }
+
     private fun initializeInternal(appContext: Context) {
         if (started) {
             publish()
@@ -128,6 +165,7 @@ object X5Runtime {
         started = true
         requestPending = true
         downloading = false
+        installing = false
         progress = 0
         installReady = false
         needsRestart = false
@@ -157,6 +195,14 @@ object X5Runtime {
                 }
 
                 override fun onDownloadFinish(errCode: Int) {
+                    if (active) return
+                    if (BuildConfig.X5_OFFLINE &&
+                        errCode != DOWNLOAD_SUCCESS &&
+                        installedCoreVersion(appContext) >= offlineCoreVersion(appContext)
+                    ) {
+                        // 离线包已装好本地内核，忽略 TBS 在线更新检查的失败回调
+                        return
+                    }
                     when (errCode) {
                         DOWNLOAD_SUCCESS -> {
                             requestPending = false
@@ -188,6 +234,23 @@ object X5Runtime {
                             downloadRequested = true
                             needsRestart = true
                             lastMessage = "X5 内核本次运行已发起过下载（127）：TBS 限制每个进程只能下载一次，请完全退出应用后重新打开再试"
+                            publish()
+                        }
+                        DOWNLOAD_URL_EMPTY -> {
+                            requestPending = false
+                            downloading = false
+                            downloadRequested = true
+                            if (BuildConfig.X5_OFFLINE) {
+                                needsRestart = true
+                                lastMessage = "X5 内核加载失败（-124）：本地内核已安装，请重启应用后重试"
+                            } else {
+                                needsRestart = false
+                                lastMessage = if (Build.VERSION.SDK_INT < 23) {
+                                    "X5 内核下载失败（-124）：TBS 已停止向 Android 5.x 下发在线内核，请下载带 X5 的安装包（文件名含 -x5-）"
+                                } else {
+                                    "X5 内核下载失败（-124）：TBS 服务端未返回下载地址，请稍后重试"
+                                }
+                            }
                             publish()
                         }
                         110, -110 -> {
@@ -228,32 +291,83 @@ object X5Runtime {
                 override fun onInstallFinish(errCode: Int) {
                     // 243 是预加载中间态，非异常，忽略。
                     if (errCode == INSTALL_FOR_PREINIT_CALLBACK) return
+                    installing = false
+                    initialized = true
+                    val wasOffline = offlineInstalling
+                    offlineInstalling = false
                     when (errCode) {
                         INSTALL_SUCCESS -> {
                             downloading = false
                             installReady = true
+                            if (wasOffline) {
+                                runCatching {
+                                    File(appContext.filesDir, "tbs_core_${offlineCoreVersion(appContext)}.tbs.apk").delete()
+                                }
+                            }
                             val isX5 = runCatching { QbSdk.isX5Core() }.getOrDefault(false)
                             if (isX5) {
                                 active = true
                                 needsRestart = false
-                                version = runCatching { QbSdk.getTbsVersion(appContext) }.getOrDefault(0)
+                                version = installedCoreVersion(appContext)
                                 JsRuntime.invalidate()
-                                lastMessage = "X5 内核安装完成，版本 $version"
+                                lastMessage = if (wasOffline) {
+                                    "离线 X5 内核安装完成，版本 $version"
+                                } else {
+                                    "X5 内核安装完成，版本 $version"
+                                }
                             } else {
                                 needsRestart = true
-                                lastMessage = "X5 内核安装完成，重启应用后生效"
+                                lastMessage = if (wasOffline) {
+                                    "离线 X5 内核安装完成，重启应用后生效"
+                                } else {
+                                    "X5 内核安装完成，重启应用后生效"
+                                }
                             }
+                            publish()
+                        }
+                        INSTALL_ALREADY_LOCAL -> {
+                            installReady = true
+                            needsRestart = true
+                            lastMessage = "X5 内核已安装，重启应用后生效"
                             publish()
                         }
                         else -> {
                             downloading = false
-                            needsRestart = true
-                            lastMessage = "X5 内核安装失败（$errCode），请完全退出应用后重新打开再试"
+                            if (wasOffline) {
+                                needsRestart = false
+                                lastMessage = "离线 X5 内核安装失败（$errCode），请重试或更换安装包"
+                            } else {
+                                needsRestart = true
+                                lastMessage = "X5 内核安装失败（$errCode），请完全退出应用后重新打开再试"
+                            }
                             publish()
                         }
                     }
                 }
             })
+
+            if (BuildConfig.X5_OFFLINE) {
+                if (installedCoreVersion(appContext) < offlineCoreVersion(appContext)) {
+                    val kernel = offlineKernelFile(appContext)
+                    if (kernel != null) {
+                        installOfflineCore(appContext, kernel)
+                        return
+                    }
+                    requestPending = false
+                    initialized = true
+                    active = false
+                    installReady = false
+                    needsRestart = false
+                    lastMessage = "当前 X5 安装包不包含适配本机 CPU 的离线内核（仅支持 arm64-v8a / armeabi-v7a）"
+                    publish()
+                    return
+                }
+                // 本地已有离线内核，禁止再触发在线下载
+                requestPending = false
+                downloadRequested = true
+                lastMessage = "正在加载本地 X5 内核..."
+                publish()
+            }
 
             QbSdk.initX5Environment(appContext, object : QbSdk.PreInitCallback {
                 override fun onCoreInitFinished() {
@@ -264,7 +378,7 @@ object X5Runtime {
                     initialized = true
                     active = isX5Core || runCatching { QbSdk.isX5Core() }.getOrDefault(false)
                     version = if (active) {
-                        runCatching { QbSdk.getTbsVersion(appContext) }.getOrDefault(0)
+                        installedCoreVersion(appContext)
                     } else {
                         0
                     }
@@ -272,10 +386,13 @@ object X5Runtime {
                         installReady = true
                         needsRestart = false
                         downloading = false
+                        installing = false
                         requestPending = false
                         lastMessage = "X5 内核已启用，版本 $version"
                         JsRuntime.invalidate()
-                    } else if (!downloading && !downloadRequested && !needsRestart && !requestPending) {
+                    } else if (!downloading && !installing && !needsRestart && !requestPending &&
+                        (!downloadRequested || BuildConfig.X5_OFFLINE)
+                    ) {
                         val help = runCatching { QbSdk.getX5CoreLoadHelp(appContext) }
                             .getOrDefault("")
                             .orEmpty()
@@ -291,6 +408,9 @@ object X5Runtime {
         } catch (e: Throwable) {
             Log.w(TAG, "init failed", e)
             requestPending = false
+            downloading = false
+            installing = false
+            offlineInstalling = false
             initialized = true
             active = false
             installReady = false
@@ -298,6 +418,56 @@ object X5Runtime {
             lastMessage = "X5 内核初始化失败：${e.message ?: e.javaClass.simpleName}"
             publish()
         }
+    }
+
+    private fun installOfflineCore(appContext: Context, kernel: File) {
+        offlineInstalling = true
+        installing = true
+        downloading = false
+        requestPending = false
+        progress = 0
+        installReady = false
+        needsRestart = false
+        lastMessage = "正在准备离线 X5 内核（${kernel.length() / 1024 / 1024}MB）..."
+        publish()
+        val coreVersion = offlineCoreVersion(appContext)
+        // TBS 会按 APK 解析内核文件，复制到私有目录并保留 .apk 后缀最稳妥
+        Thread({
+            try {
+                val target = File(appContext.filesDir, "tbs_core_$coreVersion.tbs.apk")
+                if (!target.isFile || target.length() != kernel.length()) {
+                    kernel.inputStream().use { input ->
+                        target.outputStream().use { output -> input.copyTo(output) }
+                    }
+                }
+                mainHandler.post {
+                    if (!offlineInstalling) return@post
+                    lastMessage = "正在安装离线 X5 内核..."
+                    publish()
+                    runCatching {
+                        QbSdk.installLocalTbsCore(appContext, coreVersion, target.absolutePath)
+                    }.onFailure {
+                        Log.w(TAG, "installLocalTbsCore failed", it)
+                        offlineInstalling = false
+                        installing = false
+                        initialized = true
+                        needsRestart = false
+                        lastMessage = "离线 X5 内核安装启动失败：${it.message ?: it.javaClass.simpleName}"
+                        publish()
+                    }
+                }
+            } catch (e: Throwable) {
+                Log.w(TAG, "copy offline kernel failed", e)
+                mainHandler.post {
+                    offlineInstalling = false
+                    installing = false
+                    initialized = true
+                    needsRestart = false
+                    lastMessage = "离线 X5 内核准备失败：${e.message ?: e.javaClass.simpleName}"
+                    publish()
+                }
+            }
+        }, "x5-kernel-prepare").start()
     }
 
     private fun handleInstall(appContext: Context) {
@@ -312,9 +482,31 @@ object X5Runtime {
                 publish()
             }
             installReady -> {
-                lastMessage = "X5 内核安装完成，重启应用后生效"
+                lastMessage = if (BuildConfig.X5_OFFLINE) {
+                    "离线 X5 内核安装完成，重启应用后生效"
+                } else {
+                    "X5 内核安装完成，重启应用后生效"
+                }
                 needsRestart = true
                 publish()
+            }
+            installing -> publish()
+            BuildConfig.X5_OFFLINE -> {
+                if (installedCoreVersion(appContext) >= offlineCoreVersion(appContext)) {
+                    installReady = true
+                    needsRestart = true
+                    lastMessage = "本地 X5 内核已安装，请重启应用后生效"
+                    publish()
+                } else {
+                    val kernel = offlineKernelFile(appContext)
+                    if (kernel != null) {
+                        installOfflineCore(appContext, kernel)
+                    } else {
+                        initialized = true
+                        lastMessage = "当前 X5 安装包不包含适配本机 CPU 的离线内核（仅支持 arm64-v8a / armeabi-v7a）"
+                        publish()
+                    }
+                }
             }
             downloading -> publish()
             requestPending -> {

@@ -2,6 +2,7 @@ package com.clearotttv.tv.provider
 
 import android.content.Context
 import android.os.Build
+import com.clearotttv.tv.BuildConfig
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -87,7 +88,12 @@ object Diagnostics {
             } else {
                 append("结论：不满足 WebAssembly 运行条件（")
                 append(reasons.joinToString("、").ifEmpty { "未知原因" })
-                append("）。\n可点击“安装 X5 内核”，安装后重启应用生效。")
+                append("）。")
+                if (Build.VERSION.SDK_INT < 23 && !BuildConfig.X5_OFFLINE) {
+                    append("\n当前为普通安装包，Android 5.x 已无法在线下载 X5 内核，请下载带 X5 的安装包（文件名含 -x5-）。")
+                } else {
+                    append("\n可点击“安装 X5 内核”，安装后重启应用生效。")
+                }
             }
         }
         val result = WebViewCheck(
@@ -99,6 +105,7 @@ object Diagnostics {
                 .put("needsInstall", needsInstall)
                 .put("runtime", JsRuntime.engineName())
                 .put("x5Active", x5.active)
+                .put("x5Offline", BuildConfig.X5_OFFLINE)
                 .put("x5Message", x5.message)
                 .put("wasm", wasm && wasmCompile)
                 .put("textEncoder", textEncoder && textDecoder)
