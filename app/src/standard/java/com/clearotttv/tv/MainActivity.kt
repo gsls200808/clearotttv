@@ -47,6 +47,7 @@ class MainActivity : AppCompatActivity() {
     private val hideBanner = Runnable { channelBanner.visibility = View.GONE }
     private var exitDialog: AlertDialog? = null
     private var downInOverlay = false
+    private var downInSystemMenu = false
     private var downInMenuZone = false
     private var overlayVisibleAtDown = false
     private var downX = 0f
@@ -154,6 +155,9 @@ class MainActivity : AppCompatActivity() {
                 downInOverlay = overlayVisibleAtDown &&
                     ev.x >= overlay.left && ev.x <= overlay.right &&
                     ev.y >= overlay.top && ev.y <= overlay.bottom
+                downInSystemMenu = systemMenu.visibility == View.VISIBLE &&
+                    ev.x >= systemMenu.left && ev.x <= systemMenu.right &&
+                    ev.y >= systemMenu.top && ev.y <= systemMenu.bottom
                 // 手机没有菜单键：右侧三分之一区域等同于菜单键，打开系统菜单
                 val width = root.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels
                 downInMenuZone = systemMenu.visibility != View.VISIBLE && !downInOverlay &&
@@ -163,15 +167,17 @@ class MainActivity : AppCompatActivity() {
                 if (abs(ev.x - downX) > dp(12) || abs(ev.y - downY) > dp(12)) touchMoved = true
             }
             MotionEvent.ACTION_UP -> {
-                val dx = ev.x - downX
-                val dy = ev.y - downY
-                if (touchMoved && abs(dx) > dp(60) && abs(dx) > abs(dy) * 1.3f) {
-                    changeSource(if (dx < 0) 1 else -1)
-                } else if (!touchMoved && downInMenuZone) {
-                    toggleSystemMenu()
-                    return true
-                } else if (!touchMoved && !downInOverlay) {
-                    toggleMenu()
+                if (!downInSystemMenu) {
+                    val dx = ev.x - downX
+                    val dy = ev.y - downY
+                    if (touchMoved && abs(dx) > dp(60) && abs(dx) > abs(dy) * 1.3f) {
+                        changeSource(if (dx < 0) 1 else -1)
+                    } else if (!touchMoved && downInMenuZone) {
+                        toggleSystemMenu()
+                        return true
+                    } else if (!touchMoved && !downInOverlay) {
+                        toggleMenu()
+                    }
                 }
             }
         }
