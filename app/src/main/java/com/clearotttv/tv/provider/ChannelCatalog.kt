@@ -59,7 +59,7 @@ object ChannelCatalog {
 
     private val MODULE_PRIORITY = listOf(
         "cctv", "migu", "ysp", "xuexi", "gdtv", "jstv", "cztv", "jxntv", "fjtv",
-        "sztv", "kankan", "hn", "fhx", "xhnc", "hndj", "qtv", "ady",
+        "sztv", "kankan", "hn", "fhx", "xhnc", "hndj", "qtv", "tianjin", "ady",
     )
 
     // 各源默认质量（按实际播放分片抽样实测），同频道名时高分辨率/高码率来源排前面
@@ -73,6 +73,7 @@ object ChannelCatalog {
         "cctv" to Quality(1280, 720, 1400),
         "ady" to Quality(1280, 720, 1100),
         "qtv" to Quality(1280, 720, 1150),
+        "tianjin" to Quality(1920, 1080, 2500),
         "jxntv" to Quality(1280, 720, 900),
         "xhnc" to Quality(1280, 720, 260),
         "xuexi" to Quality(720, 576, 1200),
@@ -185,7 +186,7 @@ object ChannelCatalog {
     private val KEEP_SUFFIX = setOf("梨园频道", "书画频道", "戏曲频道")
 
     private val LOCAL_PROVINCE_MODULES = setOf(
-        "gdtv", "jstv", "cztv", "jxntv", "fjtv", "hn", "hndj", "kankan", "fhx",
+        "gdtv", "jstv", "cztv", "jxntv", "fjtv", "hn", "hndj", "kankan", "fhx", "tianjin",
     )
     private val LOCAL_CITY_MODULES = setOf("sztv", "qtv")
     private val SHOPPING_KEYWORDS = listOf("购物", "好易购", "快乐购")
@@ -259,6 +260,7 @@ object ChannelCatalog {
         all.addAll(XhncProvider.CHANNELS)
         all.addAll(HndjProvider.CHANNELS.map { TvChannel("hndj", it.vodId, it.name, "河南广电") })
         all.addAll(QtvProvider.CHANNELS)
+        all.addAll(TianjinProvider.CHANNELS)
         all.addAll(AdyProvider.CHANNELS)
 
         return all.map { ch ->

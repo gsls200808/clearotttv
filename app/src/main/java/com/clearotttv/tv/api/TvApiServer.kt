@@ -19,6 +19,7 @@ import com.clearotttv.tv.provider.MiguProvider
 import com.clearotttv.tv.provider.PlaylistResult
 import com.clearotttv.tv.provider.QtvProvider
 import com.clearotttv.tv.provider.SztvProvider
+import com.clearotttv.tv.provider.TianjinProvider
 import com.clearotttv.tv.provider.TvProvider
 import com.clearotttv.tv.provider.XhncProvider
 import com.clearotttv.tv.provider.XuexiProvider
@@ -47,6 +48,7 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
             JstvProvider(),
             JxntvProvider(),
             QtvProvider(),
+            TianjinProvider(),
             SztvProvider(),
             XhncProvider(),
             KankanProvider(),
