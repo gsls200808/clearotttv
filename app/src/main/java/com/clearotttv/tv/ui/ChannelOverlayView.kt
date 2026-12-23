@@ -14,6 +14,7 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
 import com.clearotttv.tv.provider.ChannelCatalog
+import com.clearotttv.tv.provider.ChannelKind
 
 /**
  * 透明频道选择层：左侧分组列表，OK 后在右侧展开该组频道；同名频道合并为一行，左右切换来源。
@@ -24,10 +25,12 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
     var onItemClicked: (() -> Unit)? = null
 
     private val prefs = context.getSharedPreferences("clearotttv_player", Context.MODE_PRIVATE)
-    private val groups: List<Pair<String, List<ChannelCatalog.MergedChannel>>> = ChannelCatalog.mergedByGroup()
+    private var groups: List<Pair<String, List<ChannelCatalog.MergedChannel>>> = ChannelCatalog.mergedByGroup(ChannelKind.TV)
     private val channelLocationByNumber = ArrayList<Pair<Int, Int>>()
     private val channelNumberByKey = HashMap<String, Int>()
     private var maxChannelNumber = 0
+    var currentMode: ChannelKind = ChannelKind.TV
+        private set
     private val currentChannels = ArrayList<ChannelCatalog.MergedChannel>()
     private val rememberSource = HashMap<String, Int>()
     private val groupList: ListView
@@ -115,8 +118,11 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
     val channelNumberMaxDigits: Int
         get() = maxChannelNumber.toString().length.coerceAtLeast(1)
 
-    /** 列表加载后按分组顺序对所有频道做内部编号，从 1 开始 */
+    /** 列表加载后按分组顺序对当前类型的所有频道做内部编号，从 1 开始 */
     private fun buildChannelNumbers() {
+        channelLocationByNumber.clear()
+        channelNumberByKey.clear()
+        maxChannelNumber = 0
         var number = 0
         for ((groupIndex, group) in groups.withIndex()) {
             for ((channelIndex, channel) in group.second.withIndex()) {
@@ -146,7 +152,7 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
 
     fun start() {
         if (currentChannels.isEmpty()) return
-        val savedKey = prefs.getString(KEY_LAST_CHANNEL, null)
+        val savedKey = savedKeyForMode()
         if (savedKey != null) {
             val restoredGroup = groups.indexOfFirst { (_, channels) -> channels.any { key(it) == savedKey } }
             if (restoredGroup >= 0) {
@@ -165,6 +171,58 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
         }
         selectAndPlay(selectedPosition)
     }
+
+    fun modeLabel(): String = if (currentMode == ChannelKind.RADIO) "广播" else "电视"
+
+    /** 切换电视/广播模式，切换到目标类型并立即播放该类型上次的频道（无记录则播放第一个） */
+    fun switchMode(): ChannelKind? {
+        val target = if (currentMode == ChannelKind.TV) ChannelKind.RADIO else ChannelKind.TV
+        val targetGroups = ChannelCatalog.mergedByGroup(target)
+        if (targetGroups.isEmpty()) return null
+        currentMode = target
+        groups = targetGroups
+        buildChannelNumbers()
+        currentGroupIndex = 0
+        selectedPosition = 0
+        playingKey = null
+        currentChannel = null
+        currentSourceIndex = 0
+        currentChannels.clear()
+
+        val savedKey = savedKeyForMode()
+        val restoredGroup = if (savedKey != null) {
+            groups.indexOfFirst { (_, channels) -> channels.any { key(it) == savedKey } }
+        } else {
+            -1
+        }
+        if (restoredGroup >= 0) {
+            currentGroupIndex = restoredGroup
+            loadGroup(restoredGroup, false)
+            val restoredPos = currentChannels.indexOfFirst { key(it) == savedKey }
+            if (restoredPos >= 0) {
+                selectedPosition = restoredPos
+                selectAndPlay(restoredPos)
+                refresh()
+                setGroupSelectionSilently(restoredGroup)
+                setChannelSelectionSilently(restoredPos)
+                return currentMode
+            }
+        }
+        loadGroup(0, false)
+        if (currentChannels.isNotEmpty()) {
+            selectAndPlay(0)
+            refresh()
+            setGroupSelectionSilently(0)
+            setChannelSelectionSilently(selectedPosition)
+        }
+        return currentMode
+    }
+
+    private fun savedKeyForMode(): String? =
+        prefs.getString(
+            if (currentMode == ChannelKind.RADIO) KEY_LAST_CHANNEL_RADIO else KEY_LAST_CHANNEL_TV,
+            null,
+        ) ?: if (currentMode == ChannelKind.TV) prefs.getString(KEY_LAST_CHANNEL, null) else null
 
     /** 无菜单时换台：当前分组内循环，不跨组 */
     fun stepChannel(delta: Int) {
@@ -355,7 +413,8 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
         currentSourceIndex = idx
         playingKey = k
         rememberSource[k] = idx
-        prefs.edit().putString(KEY_LAST_CHANNEL, k).apply()
+        val prefKey = if (ch.isRadio) KEY_LAST_CHANNEL_RADIO else KEY_LAST_CHANNEL_TV
+        prefs.edit().putString(prefKey, k).apply()
         channelAdapter.notifyDataSetChanged()
         setChannelSelectionSilently(position)
         onPlay?.invoke(ch, idx)
@@ -459,5 +518,7 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
 
     private companion object {
         const val KEY_LAST_CHANNEL = "last_channel_key"
+        const val KEY_LAST_CHANNEL_TV = "last_channel_key_tv"
+        const val KEY_LAST_CHANNEL_RADIO = "last_channel_key_radio"
     }
 }

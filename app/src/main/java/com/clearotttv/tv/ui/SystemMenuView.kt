@@ -39,8 +39,10 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
 
     var onClose: (() -> Unit)? = null
     var mediaInfoProvider: (() -> String)? = null
+    var modeLabelProvider: (() -> String)? = null
+    var onSwitchMode: (() -> Unit)? = null
 
-    private val items = arrayOf("诊断功能", "WebView 诊断", "系统信息", "媒体信息", "关于", "关闭菜单")
+    private val items = arrayOf("诊断功能", "WebView 诊断", "系统信息", "媒体信息", "电视/广播切换", "关于", "关闭菜单")
     private var selectedItem = 0
     private var showingAbout = false
     private val handler = Handler(Looper.getMainLooper())
@@ -114,7 +116,11 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
                         setPadding(dp(12), dp(10), dp(12), dp(10))
                     }
                     val selected = position == this@SystemMenuView.selectedItem
-                    tv.text = items[position]
+                    tv.text = if (position == 4) {
+                        "电视/广播切换（当前：${modeLabelProvider?.invoke() ?: "电视"}）"
+                    } else {
+                        items[position]
+                    }
                     tv.setTextColor(if (selected) Color.WHITE else 0xFFE5E7EB.toInt())
                     tv.background = roundBg(if (selected) 0x663B82F6 else 0x22FFFFFF, 8)
                     return tv
@@ -136,8 +142,9 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
                     1 -> runWebViewDiagnosis()
                     2 -> showInfo(Diagnostics.systemInfo(context))
                     3 -> showInfo(mediaInfoProvider?.invoke() ?: "暂无媒体信息")
-                    4 -> showAbout()
-                    5 -> onClose?.invoke()
+                    4 -> onSwitchMode?.invoke()
+                    5 -> showAbout()
+                    6 -> onClose?.invoke()
                 }
             }
         }

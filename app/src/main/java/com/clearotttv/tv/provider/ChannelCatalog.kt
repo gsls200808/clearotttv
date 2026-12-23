@@ -4,6 +4,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
 
+enum class ChannelKind { TV, RADIO }
+
 /** 聚合所有源频道，按分组生成 m3u（频道名归一化，显示参考酷9） */
 object ChannelCatalog {
 
@@ -18,6 +20,7 @@ object ChannelCatalog {
         val width: Int = 0,
         val height: Int = 0,
         val bitrateKbps: Int = 0,
+        val isRadio: Boolean = false,
     )
 
     /** 流质量（宽度、高度、平均码率 kbps），同频道名来源按分辨率、码率从高到低排序 */
@@ -28,6 +31,7 @@ object ChannelCatalog {
         val name: String,
         val group: String,
         val sources: List<Entry>,
+        val isRadio: Boolean = false,
     )
 
     private const val GROUP_CCTV = "央视"
@@ -38,6 +42,7 @@ object ChannelCatalog {
     private const val GROUP_DRAMA = "电视剧"
     private const val GROUP_KID = "少儿"
     private const val GROUP_OTHER = "其它"
+    private const val GROUP_RADIO = "广播"
 
     private val PROVINCES = listOf(
         "北京", "上海", "天津", "重庆", "河北", "山西", "内蒙古", "辽宁", "吉林",
@@ -46,7 +51,7 @@ object ChannelCatalog {
         "甘肃", "青海", "宁夏", "新疆", "香港", "台湾", "澳门",
     )
     private val GROUP_ORDER = listOf(GROUP_CCTV, GROUP_WS, GROUP_EDU, GROUP_PAID) +
-        PROVINCES + listOf(GROUP_MOVIE, GROUP_DRAMA, GROUP_KID, GROUP_OTHER)
+        PROVINCES + listOf(GROUP_MOVIE, GROUP_DRAMA, GROUP_KID, GROUP_OTHER, GROUP_RADIO)
 
     private val MODULE_PRIORITY = listOf(
         "cctv", "migu", "ysp", "xuexi", "gdtv", "jstv", "cztv", "jxntv", "fjtv",
@@ -254,13 +259,29 @@ object ChannelCatalog {
 
         return all.map { ch ->
             val (canonical, epg) = normalize(ch.module, ch.name)
-            val group = groupOf(ch, canonical)
+            val radio = isRadioChannel(ch, canonical)
+            val group = if (radio) GROUP_RADIO else groupOf(ch, canonical)
             val q = qualityOf(ch.module, ch.vodId)
             Entry(
                 ch.module, ch.vodId, ch.name, canonical, group, epg, providerOf(ch.group),
-                q.width, q.height, q.bitrateKbps,
+                q.width, q.height, q.bitrateKbps, radio,
             )
         }
+    }
+
+    /** 学习强国除卫视/CETV/山东教育外的条目为广播，广电云中名称含广播/电台/之声/FM 的为广播 */
+    private fun isRadioChannel(ch: TvChannel, name: String): Boolean = when (ch.module) {
+        "xuexi" -> !(name.contains("卫视") || name == "山东教育" ||
+            name.startsWith("CETV") || name.startsWith("中国教育电视台"))
+        "ady" -> {
+            val raw = ch.name
+            val tvStation = raw.contains("广播电视台") || raw.contains("广播电视总台")
+            !tvStation && (
+                raw.contains("广播") || raw.contains("电台") ||
+                    raw.contains("之声") || raw.contains("FM", ignoreCase = true)
+                )
+        }
+        else -> false
     }
 
     private fun providerOf(raw: String): String =
@@ -441,6 +462,9 @@ object ChannelCatalog {
         GROUP_EDU -> list.sortedWith(
             withQualityOrder(compareBy<Entry> { eduRank(it.name) }.thenBy { it.name })
         )
+        GROUP_RADIO -> list.sortedWith(
+            compareBy<Entry> { moduleRank(it.module) }.thenBy { it.name }
+        )
         else -> list.sortedWith(
             withQualityOrder(
                 if (group in PROVINCES) {
@@ -478,15 +502,16 @@ object ChannelCatalog {
         return out
     }
 
-    /** 按分组聚合，同名频道合并为一个条目并保留排序后的来源列表 */
-    fun mergedByGroup(): List<Pair<String, List<MergedChannel>>> {
+    /** 按类型和分组聚合，同名频道合并为一个条目并保留排序后的来源列表 */
+    fun mergedByGroup(kind: ChannelKind = ChannelKind.TV): List<Pair<String, List<MergedChannel>>> {
+        val wantRadio = kind == ChannelKind.RADIO
         val out = ArrayList<Pair<String, List<MergedChannel>>>()
         for (group in GROUP_ORDER) {
-            val sorted = sortGroup(group, entries.filter { it.group == group })
+            val sorted = sortGroup(group, entries.filter { it.group == group && it.isRadio == wantRadio })
             if (sorted.isEmpty()) continue
             val byName = LinkedHashMap<String, MutableList<Entry>>()
             for (e in sorted) byName.getOrPut(e.name) { ArrayList() }.add(e)
-            val merged = byName.map { (name, sources) -> MergedChannel(name, group, sources) }
+            val merged = byName.map { (name, sources) -> MergedChannel(name, group, sources, wantRadio) }
             out.add(group to merged)
         }
         return out

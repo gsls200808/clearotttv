@@ -115,6 +115,8 @@ class MainActivity : AppCompatActivity() {
         systemMenu = SystemMenuView(this).apply {
             onClose = { hideSystemMenu() }
             mediaInfoProvider = { currentMediaInfo() }
+            modeLabelProvider = { overlay.modeLabel() }
+            onSwitchMode = { switchChannelMode() }
             visibility = View.GONE
         }
         root.addView(systemMenu, FrameLayout.LayoutParams(
@@ -240,6 +242,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun hideSystemMenu() {
         systemMenu.visibility = View.GONE
+    }
+
+    private fun switchChannelMode() {
+        val mode = overlay.switchMode()
+        if (mode == null) {
+            Toast.makeText(this, "当前没有可切换的频道", Toast.LENGTH_SHORT).show()
+            return
+        }
+        hideSystemMenu()
+        Toast.makeText(this, "已切换到${overlay.modeLabel()}", Toast.LENGTH_SHORT).show()
     }
 
     private fun showGroupMenu() {
