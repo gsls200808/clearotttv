@@ -42,7 +42,7 @@ object ChannelCatalog {
     private const val GROUP_DRAMA = "电视剧"
     private const val GROUP_KID = "少儿"
     private const val GROUP_OTHER = "其它"
-    private const val GROUP_RADIO = "广播"
+    private const val GROUP_NATIONAL = "国家台"
 
     private val PROVINCES = listOf(
         "北京", "上海", "天津", "重庆", "河北", "山西", "内蒙古", "辽宁", "吉林",
@@ -50,8 +50,12 @@ object ChannelCatalog {
         "湖南", "广东", "广西", "海南", "四川", "贵州", "云南", "西藏", "陕西",
         "甘肃", "青海", "宁夏", "新疆", "香港", "台湾", "澳门",
     )
-    private val GROUP_ORDER = listOf(GROUP_CCTV, GROUP_WS, GROUP_EDU, GROUP_PAID) +
-        PROVINCES + listOf(GROUP_MOVIE, GROUP_DRAMA, GROUP_KID, GROUP_OTHER, GROUP_RADIO)
+    private val TV_GROUP_ORDER = listOf(GROUP_CCTV, GROUP_WS, GROUP_EDU, GROUP_PAID) +
+        PROVINCES + listOf(GROUP_MOVIE, GROUP_DRAMA, GROUP_KID, GROUP_OTHER)
+    private val RADIO_GROUP_ORDER = listOf(GROUP_NATIONAL) +
+        PROVINCES + listOf(GROUP_OTHER)
+    private val GROUP_ORDER = listOf(GROUP_CCTV, GROUP_WS, GROUP_EDU, GROUP_PAID, GROUP_NATIONAL) +
+        PROVINCES + listOf(GROUP_MOVIE, GROUP_DRAMA, GROUP_KID, GROUP_OTHER)
 
     private val MODULE_PRIORITY = listOf(
         "cctv", "migu", "ysp", "xuexi", "gdtv", "jstv", "cztv", "jxntv", "fjtv",
@@ -260,7 +264,7 @@ object ChannelCatalog {
         return all.map { ch ->
             val (canonical, epg) = normalize(ch.module, ch.name)
             val radio = isRadioChannel(ch, canonical)
-            val group = if (radio) GROUP_RADIO else groupOf(ch, canonical)
+            val group = if (radio) radioGroupOf(ch, canonical) else groupOf(ch, canonical)
             val q = qualityOf(ch.module, ch.vodId)
             Entry(
                 ch.module, ch.vodId, ch.name, canonical, group, epg, providerOf(ch.group),
@@ -282,6 +286,25 @@ object ChannelCatalog {
                 )
         }
         else -> false
+    }
+
+    private val NATIONAL_RADIO_NAMES = setOf(
+        "中国之声", "经济之声", "音乐之声", "经典音乐广播", "台海之声", "神州之声",
+        "大湾区之声", "香港之声", "民族之声", "文艺之声", "藏语广播", "维语广播",
+        "中国交通广播", "中国乡村之声", "哈语广播", "环球资讯广播珠江地区", "南海之声",
+        "国际流行音乐广播", "环球资讯广播", "HIT FM",
+    )
+
+    private val RADIO_GROUP_OVERRIDES = mapOf(
+        "楚天交通广播" to "湖北",
+        "京津冀之声" to "北京",
+    )
+
+    /** 广播按 国家台 / 各省分组 */
+    private fun radioGroupOf(ch: TvChannel, name: String): String {
+        if (name in NATIONAL_RADIO_NAMES) return GROUP_NATIONAL
+        RADIO_GROUP_OVERRIDES[name]?.let { return it }
+        return provinceOf(ch.module, name) ?: GROUP_OTHER
     }
 
     private fun providerOf(raw: String): String =
@@ -462,9 +485,6 @@ object ChannelCatalog {
         GROUP_EDU -> list.sortedWith(
             withQualityOrder(compareBy<Entry> { eduRank(it.name) }.thenBy { it.name })
         )
-        GROUP_RADIO -> list.sortedWith(
-            compareBy<Entry> { moduleRank(it.module) }.thenBy { it.name }
-        )
         else -> list.sortedWith(
             withQualityOrder(
                 if (group in PROVINCES) {
@@ -505,8 +525,9 @@ object ChannelCatalog {
     /** 按类型和分组聚合，同名频道合并为一个条目并保留排序后的来源列表 */
     fun mergedByGroup(kind: ChannelKind = ChannelKind.TV): List<Pair<String, List<MergedChannel>>> {
         val wantRadio = kind == ChannelKind.RADIO
+        val order = if (wantRadio) RADIO_GROUP_ORDER else TV_GROUP_ORDER
         val out = ArrayList<Pair<String, List<MergedChannel>>>()
-        for (group in GROUP_ORDER) {
+        for (group in order) {
             val sorted = sortGroup(group, entries.filter { it.group == group && it.isRadio == wantRadio })
             if (sorted.isEmpty()) continue
             val byName = LinkedHashMap<String, MutableList<Entry>>()
