@@ -115,7 +115,7 @@ class MainActivity : AppCompatActivity() {
         systemMenu = SystemMenuView(this).apply {
             onClose = { hideSystemMenu() }
             mediaInfoProvider = { currentMediaInfo() }
-            modeLabelProvider = { overlay.modeLabel() }
+            modeLabelProvider = { this@MainActivity.overlay.modeLabel() }
             onSwitchMode = { switchChannelMode() }
             visibility = View.GONE
         }
