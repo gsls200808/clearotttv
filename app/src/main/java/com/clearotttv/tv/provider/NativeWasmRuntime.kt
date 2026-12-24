@@ -187,11 +187,10 @@ object NativeWasmRuntime {
         } else if (handler == "ysp_cmg_decrypt") {
             if (input.isEmpty()) return input
             try {
-                ensureLoadedLocked(context)
-                val out = NativeWasm.nativeCmgDecrypt(cmgHandle, input)
+                val out = NativeCmg.nativeDecrypt(input)
                 if (out == null || out.isEmpty()) input else out
             } catch (t: Throwable) {
-                throw RuntimeException("native wasm error($handler): ${t.message ?: t.javaClass.simpleName}")
+                throw RuntimeException("native cmg error($handler): ${t.message ?: t.javaClass.simpleName}", t)
             }
         } else {
             try {
