@@ -59,7 +59,7 @@ object ChannelCatalog {
 
     private val MODULE_PRIORITY = listOf(
         "cctv", "migu", "ysp", "xuexi", "gdtv", "jstv", "cztv", "jxntv", "fjtv",
-        "sztv", "kankan", "hn", "fhx", "xhnc", "hndj", "qtv", "tianjin", "ady",
+        "sztv", "kankan", "hn", "fhx", "xhnc", "hndj", "qtv", "tianjin", "liaoning", "dalian", "ady",
     )
 
     // 各源默认质量（按实际播放分片抽样实测），同频道名时高分辨率/高码率来源排前面
@@ -74,6 +74,8 @@ object ChannelCatalog {
         "ady" to Quality(1280, 720, 1100),
         "qtv" to Quality(1280, 720, 1150),
         "tianjin" to Quality(1920, 1080, 2500),
+        "liaoning" to Quality(1280, 720, 1500),
+        "dalian" to Quality(1280, 720, 1200),
         "jxntv" to Quality(1280, 720, 900),
         "xhnc" to Quality(1280, 720, 260),
         "xuexi" to Quality(720, 576, 1200),
@@ -186,12 +188,12 @@ object ChannelCatalog {
     private val KEEP_SUFFIX = setOf("梨园频道", "书画频道", "戏曲频道")
 
     private val LOCAL_PROVINCE_MODULES = setOf(
-        "gdtv", "jstv", "cztv", "jxntv", "fjtv", "hn", "hndj", "kankan", "fhx", "tianjin",
+        "gdtv", "jstv", "cztv", "jxntv", "fjtv", "hn", "hndj", "kankan", "fhx", "tianjin", "liaoning",
     )
-    private val LOCAL_CITY_MODULES = setOf("sztv", "qtv")
+    private val LOCAL_CITY_MODULES = setOf("sztv", "qtv", "dalian")
     private val SHOPPING_KEYWORDS = listOf("购物", "好易购", "快乐购")
     private val LOCAL_CITY_KEYWORDS = listOf(
-        "大庆", "淄博", "阜阳", "濮阳", "襄阳", "随州", "黄石", "长沙", "岳阳", "株洲",
+        "沈阳", "大连", "大庆", "淄博", "阜阳", "濮阳", "襄阳", "随州", "黄石", "长沙", "岳阳", "株洲",
         "淮安", "南京", "盐城", "泰州", "连云港", "宿迁", "徐州", "南通", "镇江",
         "深圳", "青岛", "漳州", "柳州", "玉林", "阿克苏", "儋州",
     )
@@ -261,6 +263,8 @@ object ChannelCatalog {
         all.addAll(HndjProvider.CHANNELS.map { TvChannel("hndj", it.vodId, it.name, "河南广电") })
         all.addAll(QtvProvider.CHANNELS)
         all.addAll(TianjinProvider.CHANNELS)
+        all.addAll(LiaoningProvider.CHANNELS)
+        all.addAll(DalianProvider.CHANNELS)
         all.addAll(AdyProvider.CHANNELS)
 
         return all.map { ch ->
@@ -415,6 +419,7 @@ object ChannelCatalog {
             "sztv" -> return "广东"
             "xhnc" -> return "湖南"
             "kankan" -> return "上海"
+            "liaoning", "dalian" -> return "辽宁"
             "fhx" -> return "香港"
         }
         for ((kw, p) in PROVINCE_KEYWORDS) if (name.contains(kw)) return p

@@ -6,6 +6,7 @@ import com.clearotttv.tv.provider.CctvProvider
 import com.clearotttv.tv.provider.Diagnostics
 import com.clearotttv.tv.provider.ChannelCatalog
 import com.clearotttv.tv.provider.CztvProvider
+import com.clearotttv.tv.provider.DalianProvider
 import com.clearotttv.tv.provider.FhxProvider
 import com.clearotttv.tv.provider.FjtvProvider
 import com.clearotttv.tv.provider.GdtvProvider
@@ -15,6 +16,7 @@ import com.clearotttv.tv.provider.HnProvider
 import com.clearotttv.tv.provider.JstvProvider
 import com.clearotttv.tv.provider.JxntvProvider
 import com.clearotttv.tv.provider.KankanProvider
+import com.clearotttv.tv.provider.LiaoningProvider
 import com.clearotttv.tv.provider.MiguProvider
 import com.clearotttv.tv.provider.PlaylistResult
 import com.clearotttv.tv.provider.QtvProvider
@@ -49,6 +51,8 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
             JxntvProvider(),
             QtvProvider(),
             TianjinProvider(),
+            LiaoningProvider(),
+            DalianProvider(),
             SztvProvider(),
             XhncProvider(),
             KankanProvider(),
@@ -214,7 +218,7 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
         }
         val res = newFixedLengthResponse(
             status,
-            "video/mp2t",
+            result.contentType,
             ByteArrayInputStream(result.body),
             result.body.size.toLong(),
         )

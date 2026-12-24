@@ -18,6 +18,7 @@ data class SegmentResult(
     val status: Int,
     val body: ByteArray,
     val contentRange: String? = null,
+    val contentType: String = "video/mp2t",
 )
 
 /** 分片 Range 切片（仅在服务端已拿到完整分片时使用） */
