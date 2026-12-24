@@ -9,6 +9,9 @@ import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.Comparator
+import java.util.Locale
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 
 /**
  * 面向 Android 4.x（无 WebAssembly 的 WebView）的原生 wasm 运行时（wasm3）。
@@ -128,6 +131,29 @@ object NativeWasmRuntime {
                     val arr = JSONArray(argsJson)
                     val obj = arr.optJSONObject(0) ?: JSONObject()
                     localeString(obj)
+                }
+                "gdtv_sign" -> {
+                    val arr = JSONArray(argsJson)
+                    val method = jsString(arr.opt(0)).ifEmpty { "GET" }.uppercase(Locale.ROOT)
+                    val url = jsString(arr.opt(1))
+                    val deviceId = jsString(arr.opt(2))
+                    val client = jsString(arr.opt(3)).ifEmpty { "WEB_PC" }
+                    val ts = System.currentTimeMillis()
+                    val mac = Mac.getInstance("HmacSHA256")
+                    mac.init(SecretKeySpec(GDTV_CA_SECRET.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+                    val signText = "$method\n$url\n$ts\n"
+                    val signature = Base64.encodeToString(
+                        mac.doFinal(signText.toByteArray(Charsets.UTF_8)),
+                        Base64.NO_WRAP
+                    )
+                    JSONObject()
+                        .put("Content-Type", "application/json")
+                        .put("X-ITOUCHTV-Ca-Timestamp", ts)
+                        .put("X-ITOUCHTV-Ca-Signature", signature)
+                        .put("X-ITOUCHTV-Ca-Key", GDTV_CA_KEY)
+                        .put("X-ITOUCHTV-CLIENT", client)
+                        .put("X-ITOUCHTV-DEVICE-ID", deviceId)
+                        .toString()
                 }
                 else -> throw RuntimeException("原生 wasm 运行时不支持 handler: $handler")
             }
@@ -385,6 +411,9 @@ object NativeWasmRuntime {
         }
         return sb.toString()
     }
+
+    private const val GDTV_CA_KEY = "89541943007407288657755311868534"
+    private const val GDTV_CA_SECRET = "dfkcY1c3sfuw1Cii9DWj8UO3iQy2hqlDxyvDXd1oVMxwYVDSgeB6phO9eW1dfuwX"
 
     private val MG_FIELDS = arrayOf(
         "ProgramID", "timestamp", "userid", "puData", "Channel_ID", "factor", "mode",

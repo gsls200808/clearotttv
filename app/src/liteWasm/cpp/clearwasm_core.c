@@ -939,6 +939,10 @@ static int64_t cmg_now_ms(void) {
     uint64_t t = ((uint64_t)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
     return (int64_t)(t / 10000ULL) - 11644473600000LL;
 #else
+    struct timeval tv;
+    if (gettimeofday(&tv, NULL) == 0) {
+        return (int64_t)tv.tv_sec * 1000LL + (int64_t)tv.tv_usec / 1000LL;
+    }
     return (int64_t)time(NULL) * 1000LL;
 #endif
 }
@@ -1212,19 +1216,31 @@ m3ApiRawFunction(cw_cmg_asm_const) {
     const char* expr = "";
     size_t len = 0;
     cmg_read_cstr(in, arg_ptr, &expr, &len);
-    const char* prop = expr + len;
-    for (const char* p = expr; p < expr + len; p++) {
-        if (*p == '.') prop = p + 1;
+    char name[128];
+    size_t n = len < sizeof(name) - 1 ? len : sizeof(name) - 1;
+    memcpy(name, expr, n);
+    name[n] = 0;
+    const char* loc = name;
+    if (strncmp(loc, "self.", 5) == 0) loc += 5;
+    else if (strncmp(loc, "window.", 7) == 0) loc += 7;
+    else if (strncmp(loc, "document.", 9) == 0) loc += 9;
+    const char* val = "";
+    if (strncmp(loc, "location.", 9) == 0) {
+        const char* prop = loc + 9;
+        if (strcmp(prop, "href") == 0) val = "https://www.yangshipin.cn/tv/home";
+        else if (strcmp(prop, "origin") == 0) val = "https://www.yangshipin.cn";
+        else if (strcmp(prop, "host") == 0 || strcmp(prop, "hostname") == 0) val = "www.yangshipin.cn";
+        else if (strcmp(prop, "protocol") == 0) val = "https:";
+        else if (strcmp(prop, "pathname") == 0) val = "/tv/home";
     }
-    size_t plen = (size_t)((expr + len) - prop);
+    size_t vlen = strlen(val);
     uint32_t p = 0;
-    uint32_t mlen = (uint32_t)plen + 1;
+    uint32_t mlen = (uint32_t)vlen + 1;
     if (!call_i32(in, st->fnMalloc, 1, &mlen, &p) || !p) m3ApiReturn(0);
     size_t sz = 0;
     uint8_t* mem = cmg_mem(in, &sz);
-    if (mem && (size_t)p + plen + 1 <= sz) {
-        memcpy(mem + p, prop, plen);
-        mem[p + plen] = 0;
+    if (mem && (size_t)p + vlen + 1 <= sz) {
+        memcpy(mem + p, val, vlen + 1);
     }
     m3ApiReturn(p);
 }
