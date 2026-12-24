@@ -3,6 +3,7 @@ package com.clearotttv.tv.provider
 import android.content.Context
 import android.os.Build
 import android.util.Base64
+import com.bu.cc.tv.NativeH5eDecryptor
 import org.json.JSONArray
 import org.json.JSONObject
 import java.nio.ByteBuffer
@@ -78,6 +79,9 @@ object NativeWasmRuntime {
             gatewayDecryptLocked(gatewayHandle, "")
             val sig = keygenSignLocked(keygenHandle, arrayOf("selftest-app", "selftest-guid", "selftest-token", "selftest-input", "1700000000000"))
             if (sig.isEmpty()) throw RuntimeException("keygen self-test returned empty result")
+            if (!NativeH5eDecryptor.supportsStreamingTransportStream()) {
+                throw RuntimeException("h5e decryptor unavailable")
+            }
             initError = null
             true
         } catch (t: Throwable) {
@@ -133,7 +137,28 @@ object NativeWasmRuntime {
     }
 
     fun callBytes(context: Context, handler: String, input: ByteArray): ByteArray = synchronized(lock) {
-        if (handler == "ysp_cmg_decrypt") {
+        if (handler == "cctv_decrypt") {
+            if (input.isEmpty()) return input
+            try {
+                NativeH5eDecryptor.setSpsCompatibilityMode(true)
+                var out = NativeH5eDecryptor.decryptTransportStream(input)
+                if (out == null) {
+                    NativeH5eDecryptor.releaseThreadContext()
+                    out = NativeH5eDecryptor.decryptTransportStream(input)
+                }
+                if (out == null || out.isEmpty()) {
+                    throw RuntimeException("h5e decrypt rejected transport stream")
+                }
+                out
+            } catch (t: Throwable) {
+                throw RuntimeException("native h5e error($handler): ${t.message ?: t.javaClass.simpleName}", t)
+            } finally {
+                try {
+                    NativeH5eDecryptor.releaseThreadContext()
+                } catch (_: Throwable) {
+                }
+            }
+        } else if (handler == "ysp_cmg_decrypt") {
             if (input.isEmpty()) return input
             try {
                 ensureLoadedLocked(context)
