@@ -100,6 +100,7 @@ class YspProvider : TvProvider {
         private const val TICKET_TAIL_LEN = 10
         private const val SEGMENT_CACHE_MAX = 6
         private const val SEGMENT_TTL_MS = 120000L
+        private const val LIVE_INFO_TTL_MS = 60000L
 
         private val UPSTREAM_HEADERS = mapOf(
             "User-Agent" to UA,
@@ -130,17 +131,23 @@ class YspProvider : TvProvider {
     override val module: String = "ysp"
 
     private data class LiveInfo(val playurl: String)
+    private data class LiveInfoEntry(val info: LiveInfo, val exp: Long)
     private data class CacheEntry(val buf: ByteArray, val exp: Long)
 
     private val cacheLock = Any()
     private val segmentCache = LinkedHashMap<String, CacheEntry>(16, 0.75f, true)
     private val inflight = ConcurrentHashMap<String, FutureTask<ByteArray>>()
+    private val liveInfoCache = ConcurrentHashMap<String, LiveInfoEntry>()
     private val prefetchExecutor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "ysp-prefetch").apply { isDaemon = true }
     }
 
     @Volatile
     private var playlistSegments: List<String> = emptyList()
+    @Volatile
+    private var activeChannel: String? = null
+    @Volatile
+    private var generation: Long = 0L
 
     private fun resolveChannel(input: String?): Ch {
         if (input.isNullOrEmpty()) return SOURCE[0]
@@ -375,27 +382,56 @@ class YspProvider : TvProvider {
     override fun getPlaylist(baseUrl: String, params: Map<String, String>): PlaylistResult {
         val input = params["vodId"]?.takeIf { it.isNotEmpty() } ?: params["channelId"]
         val channel = resolveChannel(input)
-        var live: LiveInfo? = null
+        val gen = ensureChannel(channel.pid)
+        var info = cachedLiveInfo(channel)
+        var res = try {
+            HttpUtil.get(info.playurl, UPSTREAM_HEADERS, 12000)
+        } catch (e: Exception) {
+            null
+        }
+        if (res == null || res.status !in 200..299) {
+            info = cachedLiveInfo(channel, force = true)
+            res = HttpUtil.get(info.playurl, UPSTREAM_HEADERS, 12000)
+        }
+        val playlistRes = res ?: throw RuntimeException("upstream playlist failed")
+        if (playlistRes.status !in 200..299) throw RuntimeException("upstream playlist ${playlistRes.status}")
+        val text = playlistRes.text()
+        if (!text.startsWith("#EXTM3U")) throw RuntimeException("upstream playlist invalid")
+        val playlistUrl = playlistRes.finalUrl.ifEmpty { info.playurl }
+
+        val (out, segments) = buildPlaylist(baseUrl, playlistUrl, text)
+        if (gen == generation) playlistSegments = segments
+        return PlaylistResult.M3u8(out)
+    }
+
+    private fun ensureChannel(pid: String): Long {
+        synchronized(cacheLock) {
+            if (activeChannel != pid) {
+                activeChannel = pid
+                generation++
+                segmentCache.clear()
+            }
+            return generation
+        }
+    }
+
+    private fun cachedLiveInfo(channel: Ch, force: Boolean = false): LiveInfo {
+        val now = System.currentTimeMillis()
+        if (!force) {
+            liveInfoCache[channel.pid]?.let { if (it.exp > now) return it.info }
+        }
         var lastErr: Exception? = null
         for (attempt in 0 until 2) {
             try {
-                live = getLiveInfo(channel)
-                break
+                val info = getLiveInfo(channel)
+                liveInfoCache[channel.pid] =
+                    LiveInfoEntry(info, System.currentTimeMillis() + LIVE_INFO_TTL_MS)
+                return info
             } catch (e: Exception) {
                 lastErr = e
             }
         }
-        val info = live ?: throw (lastErr ?: RuntimeException("ysp live_info failed"))
-
-        val res = HttpUtil.get(info.playurl, UPSTREAM_HEADERS, 12000)
-        if (res.status !in 200..299) throw RuntimeException("upstream playlist ${res.status}")
-        val text = res.text()
-        if (!text.startsWith("#EXTM3U")) throw RuntimeException("upstream playlist invalid")
-        val playlistUrl = res.finalUrl.ifEmpty { info.playurl }
-
-        val (out, segments) = buildPlaylist(baseUrl, playlistUrl, text)
-        playlistSegments = segments
-        return PlaylistResult.M3u8(out)
+        throw (lastErr ?: RuntimeException("ysp live_info failed"))
     }
 
     private fun segmentProxyUrl(baseUrl: String, absUrl: String): String =
@@ -461,24 +497,41 @@ class YspProvider : TvProvider {
         val encoded = params["u"]
         if (encoded.isNullOrEmpty()) throw ApiError(403, "missing url")
         val url = validateSegmentUrl(String(HttpUtil.b64UrlDecode(encoded), Charsets.UTF_8))
-        val out = loadSegment(url)
+        val key = segmentKey(url)
+        val gen = generation
+        val out = loadSegment(url, key, gen)
         val result = SegmentRange.slice(out, range)
-        prefetchFollowing(url)
+        if (gen == generation) prefetchFollowing(key, gen)
         return result
     }
 
-    private fun cacheGet(url: String, now: Long): ByteArray? {
+    /**
+     * YSP 每次刷新 m3u8 都会重写分片 URL 的 svrtime 等查询参数，甚至切换 CDN 域名，
+     * 但分片文件名本身不变，缓存/去重必须使用稳定的文件名键。
+     */
+    private fun segmentKey(url: String): String {
+        return try {
+            val path = URL(url).path ?: return url
+            val name = path.substringAfterLast('/')
+            if (name.isNotEmpty()) name else path
+        } catch (e: Exception) {
+            url
+        }
+    }
+
+    private fun cacheGet(key: String, now: Long): ByteArray? {
         synchronized(cacheLock) {
-            val entry = segmentCache[url]
+            val entry = segmentCache[key]
             if (entry != null && entry.exp > now) return entry.buf
-            if (entry != null) segmentCache.remove(url)
+            if (entry != null) segmentCache.remove(key)
         }
         return null
     }
 
-    private fun cachePut(url: String, body: ByteArray) {
+    private fun cachePut(key: String, body: ByteArray, gen: Long) {
         synchronized(cacheLock) {
-            segmentCache[url] = CacheEntry(body, System.currentTimeMillis() + SEGMENT_TTL_MS)
+            if (gen != generation) return
+            segmentCache[key] = CacheEntry(body, System.currentTimeMillis() + SEGMENT_TTL_MS)
             val now = System.currentTimeMillis()
             val it = segmentCache.entries.iterator()
             while (it.hasNext()) {
@@ -493,19 +546,31 @@ class YspProvider : TvProvider {
         }
     }
 
-    private fun newSegmentTask(url: String): FutureTask<ByteArray> =
-        object : FutureTask<ByteArray>(Callable<ByteArray> { fetchAndDecrypt(url) }) {
+    private fun newSegmentTask(url: String, key: String, gen: Long): FutureTask<ByteArray> =
+        object : FutureTask<ByteArray>(Callable<ByteArray> { fetchAndDecrypt(url, key, gen) }) {
             override fun done() {
-                inflight.remove(url, this)
+                inflight.remove(key, this)
             }
         }
 
-    private fun fetchAndDecrypt(url: String): ByteArray {
-        cacheGet(url, System.currentTimeMillis())?.let { return it }
+    private fun newPrefetchTask(url: String, key: String, gen: Long): FutureTask<ByteArray> =
+        object : FutureTask<ByteArray>(Callable<ByteArray> {
+            if (gen != generation) throw RuntimeException("stale prefetch")
+            fetchAndDecrypt(url, key, gen)
+        }) {
+            override fun done() {
+                inflight.remove(key, this)
+            }
+        }
+
+    private fun fetchAndDecrypt(url: String, key: String, gen: Long): ByteArray {
+        cacheGet(key, System.currentTimeMillis())?.let { return it }
         val res = HttpUtil.get(url, UPSTREAM_HEADERS, 15000)
         if (res.status !in 200..299) throw RuntimeException("upstream segment ${res.status}")
+        if (gen != generation) throw RuntimeException("stale segment")
         val body = decryptSegment(res.body)
-        cachePut(url, body)
+        if (gen != generation) throw RuntimeException("stale segment")
+        cachePut(key, body, gen)
         return body
     }
 
@@ -523,29 +588,30 @@ class YspProvider : TvProvider {
         }
     }
 
-    private fun loadSegment(url: String): ByteArray {
-        cacheGet(url, System.currentTimeMillis())?.let { return it }
-        val task = newSegmentTask(url)
-        val prev = inflight.putIfAbsent(url, task)
+    private fun loadSegment(url: String, key: String, gen: Long): ByteArray {
+        cacheGet(key, System.currentTimeMillis())?.let { return it }
+        val task = newSegmentTask(url, key, gen)
+        val prev = inflight.putIfAbsent(key, task)
         if (prev != null) return awaitSegment(prev)
         task.run()
         return awaitSegment(task)
     }
 
-    private fun prefetchFollowing(url: String) {
+    private fun prefetchFollowing(key: String, gen: Long) {
         val list = playlistSegments
-        val idx = list.indexOf(url)
+        val idx = list.indexOfFirst { segmentKey(it) == key }
         if (idx < 0 || idx + 1 >= list.size) return
-        val next = list[idx + 1]
-        if (next == url) return
-        if (cacheGet(next, System.currentTimeMillis()) != null) return
-        if (inflight.containsKey(next)) return
-        val task = newSegmentTask(next)
-        if (inflight.putIfAbsent(next, task) != null) return
+        val nextUrl = list[idx + 1]
+        val nextKey = segmentKey(nextUrl)
+        if (nextKey == key) return
+        if (cacheGet(nextKey, System.currentTimeMillis()) != null) return
+        if (inflight.containsKey(nextKey)) return
+        val task = newPrefetchTask(nextUrl, nextKey, gen)
+        if (inflight.putIfAbsent(nextKey, task) != null) return
         try {
             prefetchExecutor.execute(task)
         } catch (e: RejectedExecutionException) {
-            inflight.remove(next, task)
+            inflight.remove(nextKey, task)
         }
     }
 
