@@ -469,12 +469,23 @@ class YspProvider : TvProvider {
                 out.add(segmentProxyUrl(baseUrl, abs))
             }
         }
-        // Live 播放器会立刻请求最新分片；隐藏最新一个分片形成约一个分片周期的缓冲余量，
-        // 后台预取/解密随后补齐，播放器请求时直接命中缓存，避免每个分片边界等待解密。
+        // Live 播放器会立刻请求最新分片；隐藏最新分片形成约一个分片周期的缓冲余量。
+        // 若播放器跨过一次刷新、同时看到两个新分片，未预取好的新分片也暂时隐藏，
+        // 等后台预取完成后再在后续刷新中返回，避免播放器现解密造成卡顿。
         if (segments.size >= 2 && !text.contains("#EXT-X-ENDLIST", ignoreCase = true)) {
-            val prevUrlIdx = segmentLineStarts[segmentLineStarts.size - 2]
-            val lastUrlIdx = segmentLineStarts.last()
-            out.subList(prevUrlIdx + 1, lastUrlIdx + 1).clear()
+            var keepCount = segments.size - 1
+            val now = System.currentTimeMillis()
+            while (keepCount > 1) {
+                val candidate = segments[keepCount - 1]
+                if (cacheGet(segmentKey(candidate), now) != null) break
+                if (keepCount == 2 && cacheGet(segmentKey(segments[0]), now) == null) break
+                keepCount--
+            }
+            if (keepCount < segments.size) {
+                val lastKeepUrlIdx = segmentLineStarts[keepCount - 1]
+                val lastUrlIdx = segmentLineStarts.last()
+                out.subList(lastKeepUrlIdx + 1, lastUrlIdx + 1).clear()
+            }
         }
         return out.joinToString("\n") to segments
     }
