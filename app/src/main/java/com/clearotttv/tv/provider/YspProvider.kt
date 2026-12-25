@@ -600,18 +600,22 @@ class YspProvider : TvProvider {
     private fun prefetchFollowing(key: String, gen: Long) {
         val list = playlistSegments
         val idx = list.indexOfFirst { segmentKey(it) == key }
-        if (idx < 0 || idx + 1 >= list.size) return
-        val nextUrl = list[idx + 1]
-        val nextKey = segmentKey(nextUrl)
-        if (nextKey == key) return
-        if (cacheGet(nextKey, System.currentTimeMillis()) != null) return
-        if (inflight.containsKey(nextKey)) return
-        val task = newPrefetchTask(nextUrl, nextKey, gen)
-        if (inflight.putIfAbsent(nextKey, task) != null) return
-        try {
-            prefetchExecutor.execute(task)
-        } catch (e: RejectedExecutionException) {
-            inflight.remove(nextKey, task)
+        if (idx < 0) return
+        // 播放器有时会在一次刷新后连续请求两个可见分片，因此把当前分片之后
+        // 尚未缓存/未预取的分片都排入后台，避免第二个分片现解密造成卡顿。
+        for (i in idx + 1 until list.size) {
+            val nextUrl = list[i]
+            val nextKey = segmentKey(nextUrl)
+            if (nextKey == key) continue
+            if (cacheGet(nextKey, System.currentTimeMillis()) != null) continue
+            if (inflight.containsKey(nextKey)) continue
+            val task = newPrefetchTask(nextUrl, nextKey, gen)
+            if (inflight.putIfAbsent(nextKey, task) != null) continue
+            try {
+                prefetchExecutor.execute(task)
+            } catch (e: RejectedExecutionException) {
+                inflight.remove(nextKey, task)
+            }
         }
     }
 
