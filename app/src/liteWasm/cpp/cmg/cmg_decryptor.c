@@ -455,7 +455,61 @@ static u32 import_p(u32 function_index, u32 a, u32 b) {
   (void) function_index; (void) a; (void) b; return 0;
 }
 static void import_q(void) { LOGE("CMG llvm trap"); wasm_rt_trap(WASM_RT_TRAP_UNREACHABLE); }
-static void import_r(u32 a) { (void) a; }
+/* ysp.js 在 initCmg 中改写 worker 的 _emscripten_start_fetch（import r），
+ * 从 CMGPlayer.json 同步返回响应并回调；CMG 运行时依赖该响应，缺少时解密在
+ * 数个分片后开始跳过片 NAL，且单分片耗时退化到秒级。 */
+static const char* const CMG_PLAYER_JSON =
+    "{\"CMGH5player\":{\"VER\":20240531,\"RSA\":\"1\",\"SM2\":\"0\",\"CRC32\":\"1\","
+    "\"AES\":\"0\",\"MD5\":\"1\",\"MD5HEX\":\"A73004463239C524F37849F42DD267EF\","
+    "\"BTime\":\"2024-05-30-16:25:10\"}}";
+
+static void cmg_store_u32(u32 address, u32 value) {
+  uint8_t* p = cmg_pointer(address, sizeof(u32));
+  if (p != NULL) memcpy(p, &value, sizeof(u32));
+}
+
+static void cmg_store_u64(u32 address, uint64_t value) {
+  uint8_t* p = cmg_pointer(address, sizeof(uint64_t));
+  if (p != NULL) memcpy(p, &value, sizeof(uint64_t));
+}
+
+static void cmg_store_u16(u32 address, uint16_t value) {
+  uint8_t* p = cmg_pointer(address, sizeof(uint16_t));
+  if (p != NULL) memcpy(p, &value, sizeof(uint16_t));
+}
+
+static void import_r(u32 response_address) {
+  u32 flags = 0;
+  u32 callback_ok = 0;
+  uint8_t* flags_ptr = cmg_pointer(response_address + 112 + 52, sizeof(u32));
+  uint8_t* callback_ptr = cmg_pointer(response_address + 112 + 36, sizeof(u32));
+  size_t length;
+  u32 data_address = 0;
+  uint8_t* ok_text;
+  if (flags_ptr != NULL) memcpy(&flags, flags_ptr, sizeof(u32));
+  if (callback_ptr != NULL) memcpy(&callback_ok, callback_ptr, sizeof(u32));
+  length = strlen(CMG_PLAYER_JSON);
+  if ((flags & 1u) != 0) {
+    data_address = (*Z_CaZ_ii)((u32) length);
+    uint8_t* target = cmg_pointer(data_address, length);
+    if (target != NULL) memcpy(target, CMG_PLAYER_JSON, length);
+  }
+  cmg_store_u32(response_address + 12, data_address);
+  cmg_store_u64(response_address + 16, (uint64_t) length);
+  cmg_store_u64(response_address + 24, 0);
+  cmg_store_u64(response_address + 32, (uint64_t) length);
+  cmg_store_u16(response_address + 40, 4);
+  cmg_store_u16(response_address + 42, 200);
+  ok_text = cmg_pointer(response_address + 44, 64);
+  if (ok_text != NULL) {
+    memset(ok_text, 0, 64);
+    memcpy(ok_text, "OK", 2);
+  }
+  if (callback_ok != 0 && callback_ok < g_table.size
+      && g_table.data[callback_ok].func != NULL) {
+    ((void (*)(u32)) g_table.data[callback_ok].func)(response_address);
+  }
+}
 static u32 import_s(u32 requested_size) {
   uint64_t current_pages = g_memory.pages;
   uint64_t requested_pages = ((uint64_t) requested_size + 65535u) / 65536u;
@@ -1742,6 +1796,10 @@ static int cmg_parse_psi(const uint8_t* ts, size_t len, int* out_pid) {
   return video_pid >= 0;
 }
 
+static uint8_t* g_nal_out_copy;
+static size_t g_nal_out_copy_cap;
+
+/* 与 ysp.js decryptNal 一致：每个 NAL 独立分配/释放 wasm 缓冲。 */
 static int cmg_decode_nal_locked(const uint8_t* data, u32 length, u32 update_tag,
     int has_update_tag, const uint8_t** out_data, u32* out_len) {
   cmg_decode_function live_functions[9];
@@ -1766,25 +1824,18 @@ static int cmg_decode_nal_locked(const uint8_t* data, u32 length, u32 update_tag
   if ((uint64_t) data_allocation_size > 0xffffffffu || tag_length == 0) {
     return 0;
   }
-  if (g_decode_data_address == 0 || g_decode_data_capacity < (u32) data_allocation_size) {
-    if (g_decode_data_address != 0) {
-      (*Z_BaZ_vi)(g_decode_data_address);
-    }
-    g_decode_data_address = (*Z_CaZ_ii)((u32) data_allocation_size);
-    g_decode_data_capacity = (u32) data_allocation_size;
+  data_address = (*Z_CaZ_ii)((u32) data_allocation_size);
+  tag_address = (*Z_CaZ_ii)((u32) tag_length);
+  if (data_address == 0 || tag_address == 0) {
+    if (data_address != 0) (*Z_BaZ_vi)(data_address);
+    if (tag_address != 0) (*Z_BaZ_vi)(tag_address);
+    return 0;
   }
-  if (g_decode_tag_address == 0 || g_decode_tag_capacity < (u32) tag_length) {
-    if (g_decode_tag_address != 0) {
-      (*Z_BaZ_vi)(g_decode_tag_address);
-    }
-    g_decode_tag_address = (*Z_CaZ_ii)((u32) tag_length);
-    g_decode_tag_capacity = (u32) tag_length;
-  }
-  data_address = g_decode_data_address;
-  tag_address = g_decode_tag_address;
   data_pointer = cmg_pointer(data_address, data_allocation_size);
   tag_pointer = cmg_pointer(tag_address, tag_length);
   if (data_pointer == NULL || tag_pointer == NULL) {
+    (*Z_BaZ_vi)(tag_address);
+    (*Z_BaZ_vi)(data_address);
     return 0;
   }
   memcpy(data_pointer, data, length);
@@ -1799,11 +1850,28 @@ static int cmg_decode_nal_locked(const uint8_t* data, u32 length, u32 update_tag
   }
   output_length = live_functions[8](tag_address, data_address, length, host_length);
   if (output_length > data_allocation_size) {
+    (*Z_BaZ_vi)(tag_address);
+    (*Z_BaZ_vi)(data_address);
     return 0;
   }
-  *out_data = cmg_pointer(data_address, output_length);
+  if (output_length > g_nal_out_copy_cap) {
+    uint8_t* grown = (uint8_t*) realloc(g_nal_out_copy, output_length);
+    if (grown == NULL) {
+      (*Z_BaZ_vi)(tag_address);
+      (*Z_BaZ_vi)(data_address);
+      return 0;
+    }
+    g_nal_out_copy = grown;
+    g_nal_out_copy_cap = output_length;
+  }
+  if (output_length > 0) {
+    memcpy(g_nal_out_copy, cmg_pointer(data_address, output_length), output_length);
+  }
+  (*Z_BaZ_vi)(tag_address);
+  (*Z_BaZ_vi)(data_address);
+  *out_data = g_nal_out_copy;
   *out_len = output_length;
-  return *out_data != NULL || output_length == 0;
+  return 1;
 }
 
 static int cmg_native_decrypt_ts(const uint8_t* input, size_t input_len,
