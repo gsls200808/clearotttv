@@ -4,7 +4,12 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URL
 import java.security.SecureRandom
+import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
+import java.util.concurrent.RejectedExecutionException
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -93,6 +98,8 @@ class YspProvider : TvProvider {
                 "94e4e5ab720ec3a43eddb3c72b86192ff0dfead5"
         )
         private const val TICKET_TAIL_LEN = 10
+        private const val SEGMENT_CACHE_MAX = 6
+        private const val SEGMENT_TTL_MS = 120000L
 
         private val UPSTREAM_HEADERS = mapOf(
             "User-Agent" to UA,
@@ -125,7 +132,15 @@ class YspProvider : TvProvider {
     private data class LiveInfo(val playurl: String)
     private data class CacheEntry(val buf: ByteArray, val exp: Long)
 
-    private val segmentCache = ConcurrentHashMap<String, CacheEntry>()
+    private val cacheLock = Any()
+    private val segmentCache = LinkedHashMap<String, CacheEntry>(16, 0.75f, true)
+    private val inflight = ConcurrentHashMap<String, FutureTask<ByteArray>>()
+    private val prefetchExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "ysp-prefetch").apply { isDaemon = true }
+    }
+
+    @Volatile
+    private var playlistSegments: List<String> = emptyList()
 
     private fun resolveChannel(input: String?): Ch {
         if (input.isNullOrEmpty()) return SOURCE[0]
@@ -378,26 +393,54 @@ class YspProvider : TvProvider {
         if (!text.startsWith("#EXTM3U")) throw RuntimeException("upstream playlist invalid")
         val playlistUrl = res.finalUrl.ifEmpty { info.playurl }
 
-        val out = text.split(Regex("\r?\n")).joinToString("\n") { line ->
+        val (out, segments) = buildPlaylist(baseUrl, playlistUrl, text)
+        playlistSegments = segments
+        return PlaylistResult.M3u8(out)
+    }
+
+    private fun segmentProxyUrl(baseUrl: String, absUrl: String): String =
+        "$baseUrl/api/ysp/seg?u=${HttpUtil.b64UrlEncode(absUrl.toByteArray(Charsets.UTF_8))}"
+
+    private fun buildPlaylist(
+        baseUrl: String,
+        playlistUrl: String,
+        text: String,
+    ): Pair<String, List<String>> {
+        val src = text.split(Regex("\r?\n"))
+        val out = ArrayList<String>(src.size)
+        val segments = ArrayList<String>()
+        val segmentLineStarts = ArrayList<Int>()
+        for (line in src) {
             val t = line.trim()
             if (t.isEmpty()) {
-                line
+                out.add(line)
             } else if (t.startsWith("#")) {
-                Regex("URI=\"([^\"]+)\"").replace(line) { m ->
-                    val uri = m.groupValues[1]
-                    if (Regex("^data:", RegexOption.IGNORE_CASE).containsMatchIn(uri)) {
-                        m.value
-                    } else {
-                        val abs = HttpUtil.resolveUrl(playlistUrl, uri)
-                        "URI=\"$baseUrl/api/ysp/seg?u=${HttpUtil.b64UrlEncode(abs.toByteArray(Charsets.UTF_8))}\""
+                out.add(
+                    Regex("URI=\"([^\"]+)\"").replace(line) { m ->
+                        val uri = m.groupValues[1]
+                        if (Regex("^data:", RegexOption.IGNORE_CASE).containsMatchIn(uri)) {
+                            m.value
+                        } else {
+                            val abs = HttpUtil.resolveUrl(playlistUrl, uri)
+                            "URI=\"${segmentProxyUrl(baseUrl, abs)}\""
+                        }
                     }
-                }
+                )
             } else {
                 val abs = HttpUtil.resolveUrl(playlistUrl, t)
-                "$baseUrl/api/ysp/seg?u=${HttpUtil.b64UrlEncode(abs.toByteArray(Charsets.UTF_8))}"
+                segments.add(abs)
+                segmentLineStarts.add(out.size)
+                out.add(segmentProxyUrl(baseUrl, abs))
             }
         }
-        return PlaylistResult.M3u8(out)
+        // Live 播放器会立刻请求最新分片；隐藏最新一个分片形成约一个分片周期的缓冲余量，
+        // 后台预取/解密随后补齐，播放器请求时直接命中缓存，避免每个分片边界等待解密。
+        if (segments.size >= 2 && !text.contains("#EXT-X-ENDLIST", ignoreCase = true)) {
+            val prevUrlIdx = segmentLineStarts[segmentLineStarts.size - 2]
+            val lastUrlIdx = segmentLineStarts.last()
+            out.subList(prevUrlIdx + 1, lastUrlIdx + 1).clear()
+        }
+        return out.joinToString("\n") to segments
     }
 
     private fun validateSegmentUrl(url: String): String {
@@ -418,25 +461,92 @@ class YspProvider : TvProvider {
         val encoded = params["u"]
         if (encoded.isNullOrEmpty()) throw ApiError(403, "missing url")
         val url = validateSegmentUrl(String(HttpUtil.b64UrlDecode(encoded), Charsets.UTF_8))
-        val now = System.currentTimeMillis()
-        val cached = segmentCache[url]?.takeIf { it.exp > now }?.buf
-        val out: ByteArray = if (cached != null) {
-            cached
-        } else {
-            val res = HttpUtil.get(url, UPSTREAM_HEADERS, 15000)
-            if (res.status !in 200..299) throw RuntimeException("upstream segment ${res.status}")
-            val body = decryptSegment(res.body)
-            segmentCache[url] = CacheEntry(body, now + 120000L)
-            if (segmentCache.size > 3) {
-                val it = segmentCache.entries.iterator()
-                while (it.hasNext() && segmentCache.size > 3) {
-                    it.next()
-                    it.remove()
-                }
-            }
-            body
+        val out = loadSegment(url)
+        val result = SegmentRange.slice(out, range)
+        prefetchFollowing(url)
+        return result
+    }
+
+    private fun cacheGet(url: String, now: Long): ByteArray? {
+        synchronized(cacheLock) {
+            val entry = segmentCache[url]
+            if (entry != null && entry.exp > now) return entry.buf
+            if (entry != null) segmentCache.remove(url)
         }
-        return SegmentRange.slice(out, range)
+        return null
+    }
+
+    private fun cachePut(url: String, body: ByteArray) {
+        synchronized(cacheLock) {
+            segmentCache[url] = CacheEntry(body, System.currentTimeMillis() + SEGMENT_TTL_MS)
+            val now = System.currentTimeMillis()
+            val it = segmentCache.entries.iterator()
+            while (it.hasNext()) {
+                if (it.next().value.exp <= now) it.remove()
+            }
+            while (segmentCache.size > SEGMENT_CACHE_MAX) {
+                val it2 = segmentCache.entries.iterator()
+                if (!it2.hasNext()) break
+                it2.next()
+                it2.remove()
+            }
+        }
+    }
+
+    private fun newSegmentTask(url: String): FutureTask<ByteArray> =
+        object : FutureTask<ByteArray>(Callable<ByteArray> { fetchAndDecrypt(url) }) {
+            override fun done() {
+                inflight.remove(url, this)
+            }
+        }
+
+    private fun fetchAndDecrypt(url: String): ByteArray {
+        cacheGet(url, System.currentTimeMillis())?.let { return it }
+        val res = HttpUtil.get(url, UPSTREAM_HEADERS, 15000)
+        if (res.status !in 200..299) throw RuntimeException("upstream segment ${res.status}")
+        val body = decryptSegment(res.body)
+        cachePut(url, body)
+        return body
+    }
+
+    private fun awaitSegment(task: FutureTask<ByteArray>): ByteArray {
+        return try {
+            task.get()
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw RuntimeException("segment interrupted", e)
+        } catch (e: ExecutionException) {
+            val cause = e.cause
+            if (cause is RuntimeException) throw cause
+            if (cause is Error) throw cause
+            throw RuntimeException(cause ?: e)
+        }
+    }
+
+    private fun loadSegment(url: String): ByteArray {
+        cacheGet(url, System.currentTimeMillis())?.let { return it }
+        val task = newSegmentTask(url)
+        val prev = inflight.putIfAbsent(url, task)
+        if (prev != null) return awaitSegment(prev)
+        task.run()
+        return awaitSegment(task)
+    }
+
+    private fun prefetchFollowing(url: String) {
+        val list = playlistSegments
+        val idx = list.indexOf(url)
+        if (idx < 0 || idx + 1 >= list.size) return
+        val next = list[idx + 1]
+        if (next == url) return
+        if (cacheGet(next, System.currentTimeMillis()) != null) return
+        if (inflight.containsKey(next)) return
+        val task = newSegmentTask(next)
+        if (inflight.putIfAbsent(next, task) != null) return
+        try {
+            prefetchExecutor.execute(task)
+        } catch (e: RejectedExecutionException) {
+            inflight.remove(next, task)
+        }
     }
 
     private fun decryptSegment(buf: ByteArray): ByteArray {

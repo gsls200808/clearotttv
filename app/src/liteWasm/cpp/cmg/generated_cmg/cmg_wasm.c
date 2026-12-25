@@ -25,8 +25,9 @@
 #if WASM_RT_MEMCHECK_SIGNAL_HANDLER
 #define MEMCHECK(mem, a, t)
 #else
+// wasm32 linear memory addresses are 32-bit; avoid 64-bit add/compare on ARM32.
 #define MEMCHECK(mem, a, t)  \
-  if (UNLIKELY((a) + sizeof(t) > mem->size)) TRAP(OOB)
+  if (UNLIKELY((u32)(a) > (u32)(mem)->size - (u32)sizeof(t))) TRAP(OOB)
 #endif
 
 #if WABT_BIG_ENDIAN
@@ -42,7 +43,7 @@ static inline void load_data(void *dest, const void *src, size_t n) {
 }
 #define LOAD_DATA(m, o, i, s) load_data(&(m.data[m.size - o - s]), i, s)
 #define DEFINE_LOAD(name, t1, t2, t3)                                                 \
-  static inline t3 name(wasm_rt_memory_t* mem, u64 addr) {                            \
+  static inline t3 name(wasm_rt_memory_t* mem, u32 addr) {                            \
     MEMCHECK(mem, addr, t1);                                                          \
     t1 result;                                                                        \
     __builtin_memcpy(&result, &mem->data[mem->size - addr - sizeof(t1)], sizeof(t1)); \
@@ -50,7 +51,7 @@ static inline void load_data(void *dest, const void *src, size_t n) {
   }
 
 #define DEFINE_STORE(name, t1, t2)                                                     \
-  static inline void name(wasm_rt_memory_t* mem, u64 addr, t2 value) {                 \
+  static inline void name(wasm_rt_memory_t* mem, u32 addr, t2 value) {                 \
     MEMCHECK(mem, addr, t1);                                                           \
     t1 wrapped = (t1)value;                                                            \
     __builtin_memcpy(&mem->data[mem->size - addr - sizeof(t1)], &wrapped, sizeof(t1)); \
@@ -61,7 +62,7 @@ static inline void load_data(void *dest, const void *src, size_t n) {
 }
 #define LOAD_DATA(m, o, i, s) load_data(&(m.data[o]), i, s)
 #define DEFINE_LOAD(name, t1, t2, t3)                        \
-  static inline t3 name(wasm_rt_memory_t* mem, u64 addr) {   \
+  static inline t3 name(wasm_rt_memory_t* mem, u32 addr) {   \
     MEMCHECK(mem, addr, t1);                                 \
     t1 result;                                               \
     __builtin_memcpy(&result, &mem->data[addr], sizeof(t1)); \
@@ -69,7 +70,7 @@ static inline void load_data(void *dest, const void *src, size_t n) {
   }
 
 #define DEFINE_STORE(name, t1, t2)                                     \
-  static inline void name(wasm_rt_memory_t* mem, u64 addr, t2 value) { \
+  static inline void name(wasm_rt_memory_t* mem, u32 addr, t2 value) { \
     MEMCHECK(mem, addr, t1);                                           \
     t1 wrapped = (t1)value;                                            \
     __builtin_memcpy(&mem->data[addr], &wrapped, sizeof(t1));          \
