@@ -24,7 +24,7 @@
 #define CMG_TABLE_BASE 0u
 #define CMG_TEMP_DOUBLE_PTR 17920u
 #define CMG_DYNAMIC_TOP_PTR 17904u
-#define CMG_EMT_STACK_TOP 6309392u
+#define CMG_EMT_STACK_TOP 5260816u
 #define CMG_EMBIND_STORAGE 6309392u
 #define CMG_DYNAMIC_TOP_AFTER_SHELL_ALLOCATIONS 6687984u
 #define CMG_MEMORY_EXTEND 2048u
@@ -490,7 +490,7 @@ static void import_r(u32 response_address) {
   if (callback_ptr != NULL) memcpy(&callback_ok, callback_ptr, sizeof(u32));
   length = strlen(CMG_PLAYER_JSON);
   if ((flags & 1u) != 0) {
-    data_address = (*Z_CaZ_ii)((u32) length);
+    data_address = (*Z_EaZ_ii)((u32) length);
     uint8_t* target = cmg_pointer(data_address, length);
     if (target != NULL) memcpy(target, CMG_PLAYER_JSON, length);
   }
@@ -505,9 +505,8 @@ static void import_r(u32 response_address) {
     memset(ok_text, 0, 64);
     memcpy(ok_text, "OK", 2);
   }
-  if (callback_ok != 0 && callback_ok < g_table.size
-      && g_table.data[callback_ok].func != NULL) {
-    ((void (*)(u32)) g_table.data[callback_ok].func)(response_address);
+  if (callback_ok != 0) {
+    (*Z_HaZ_vii)((u32) callback_ok, response_address);
   }
 }
 static u32 import_s(u32 requested_size) {
@@ -528,7 +527,7 @@ static void import_u(u32 flags, u32 message) {
     LOGI("%s", text);
   }
 }
-static u32 import_v(void) { return 1; }
+static u32 import_v(void) { return 0; }
 static u32 import_w(void) { return g_memory.size; }
 static u32 import_x(u32 flags, u32 buffer, u32 size) {
   (void) flags; (void) buffer; (void) size; return 0;
@@ -611,6 +610,7 @@ static u32 import_B(u32 type, u32 value_address) {
     return 1;
   }
   result = cmg_register_emval_string((const char*) text, *length_pointer);
+  (*Z_AaZ_vi)(string_address);
   cmg_log_import("B", "type=%u value=%u string=%u length=%u -> handle=%u text=%s",
       type, value_address, string_address, *length_pointer, result,
       result <= 4 ? "(failed)" : g_emval_handles[result].text);
