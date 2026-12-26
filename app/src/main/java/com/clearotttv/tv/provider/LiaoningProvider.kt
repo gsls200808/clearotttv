@@ -3,6 +3,7 @@ package com.clearotttv.tv.provider
 import org.json.JSONObject
 import java.math.BigInteger
 import java.net.URL
+import java.net.URLEncoder
 import java.security.KeyFactory
 import java.security.SecureRandom
 import java.security.interfaces.RSAPrivateCrtKey
@@ -11,8 +12,10 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.Cipher
 
 /**
- * 辽宁北斗融媒（辽宁省台 + 沈阳台）直播流，对应 NestJS src/liaoning/liaoning.service.ts。
- * 仅移植播放链路：官方 tab 目录、version=6 直播鉴权、阿里云 HLS 短签名与分片代理，不含 EPG。
+ * 辽宁北斗融媒省台 + 云盛京沈阳台直播流，对应 NestJS src/liaoning/liaoning.service.ts。
+ * 省台走官方 tab 目录、version=6 直播鉴权、阿里云 HLS 短签名；沈阳台走云盛京天马目录与兜底地址。
+ * 仅移植播放链路与分片代理，不含 EPG。
+ * 另外按实际省台频道名把原“沈阳经济”“沈阳公共”显示为“辽宁经济”“辽宁公共”。
  * 上游网络放行依设备/出口而定，405 表示阿里云 WAF 拒绝了当前网络。
  */
 class LiaoningProvider : TvProvider {
@@ -22,22 +25,38 @@ class LiaoningProvider : TvProvider {
             val label: String,
             val host: String,
             val tabId: Int,
-            val streamHost: String,
+            val streamHosts: List<String>,
         )
 
-        private data class ChannelInfo(val tenantId: String, val name: String)
+        private data class ChannelInfo(
+            val tenantId: String,
+            val name: String,
+            val ysjId: Int? = null,
+            val ysjKey: String? = null,
+        )
 
         private data class OauthResult(
             val pullKey: String,
             val referer: String,
             val remainingSeconds: Long,
+            val appName: String,
+            val streamName: String,
+            val streamHost: String,
+        )
+
+        data class CatalogProgram(
+            val id: String,
+            val tenantId: String,
+            val name: String,
+            val logo: String,
         )
 
         private data class ChannelRow(
             val id: String,
             val tenantId: String,
             val name: String,
-            val url: String,
+            val logo: String = "",
+            val playUrl: String = "",
         )
 
         private data class TenantCatalog(
@@ -54,15 +73,24 @@ class LiaoningProvider : TvProvider {
         )
 
         private val TENANTS = listOf(
-            Tenant("liaoning", "辽宁省台", "bdrm.bdy.lnyun.com.cn", 3, "bdrmtvzb.lnyun.com.cn"),
-            Tenant("shenyang", "沈阳台", "sygbdst.bdy.lnyun.com.cn", 2, "sygbdsttvzb.lnyun.com.cn"),
+            Tenant(
+                "liaoning",
+                "辽宁省台",
+                "bdrm.bdy.lnyun.com.cn",
+                3,
+                listOf("bdrmtvzb.lnyun.com.cn", "bdrmtvzb-gq.lnyun.com.cn"),
+            ),
         )
 
         private val TENANT_BY_ID = TENANTS.associateBy { it.id }
-        private val TENANT_BY_STREAM_HOST = TENANTS.associateBy { it.streamHost }
+        private val TENANT_BY_STREAM_HOST: Map<String, Tenant> =
+            TENANTS.flatMap { tenant -> tenant.streamHosts.map { it to tenant } }.toMap()
 
-        /** 官方“看电视”页当前声明的正式频道，白名单避免专题直播间混入 */
-        private val CHANNEL_MAP = mapOf(
+        /**
+         * 官方“看电视”页/云盛京接口当前声明的正式频道，白名单避免专题直播间混入。
+         * 沈阳台实际来源为云盛京，保留旧 32 位 ID 作为对外 vodId 以兼容已有列表。
+         */
+        private val CHANNEL_MAP = linkedMapOf(
             "c077b260424404846285cba1e1759280" to ChannelInfo("liaoning", "辽宁卫视"),
             "10d3de0d03c62e85a1a281bbde8b6952" to ChannelInfo("liaoning", "辽宁都市"),
             "918510749a0f319ec12ff695b1c95230" to ChannelInfo("liaoning", "辽宁影视剧"),
@@ -70,23 +98,35 @@ class LiaoningProvider : TvProvider {
             "078ce87dcf5384d51e4655cb962fda18" to ChannelInfo("liaoning", "辽宁生活"),
             "e0bb9a7fd9afa954658bc50d0681cd49" to ChannelInfo("liaoning", "辽宁体育休闲"),
             "8e95535378bd3e5f7494bc23ab1cb117" to ChannelInfo("liaoning", "辽宁北方"),
-            "7ff8ce0d226f2eb92e332be0cb13b406" to ChannelInfo("liaoning", "新动漫"),
-            "fb3cf5af7cd3bcbde56c280cad2e64cb" to ChannelInfo("liaoning", "辽宁移动电视"),
+            "c577efa61117f1ee9687592aa1fd49e8" to ChannelInfo("liaoning", "宜佳购物"),
             "7e29bde4f41ca08642b7fc3ce4eb1ae4" to ChannelInfo("liaoning", "家庭理财"),
-            "d447fcc472f14c7f14872d4e26b12d8f" to ChannelInfo("shenyang", "沈阳新闻综合"),
-            "eaecc3f39a6e94f2ac6197c229b4cd6b" to ChannelInfo("shenyang", "沈阳经济"),
-            "acb1a5713531ac7feb7836b1b4db442c" to ChannelInfo("shenyang", "沈阳公共"),
+            "fe727801ed75369af5252e88f97d0a7b" to ChannelInfo("liaoning", "超高清辽宁卫视"),
+            "d447fcc472f14c7f14872d4e26b12d8f" to ChannelInfo("shenyang", "沈阳新闻综合", 3, "xwzh"),
+            "eaecc3f39a6e94f2ac6197c229b4cd6b" to ChannelInfo("shenyang", "辽宁经济", 4, "jjpd"),
+            "acb1a5713531ac7feb7836b1b4db442c" to ChannelInfo("shenyang", "辽宁公共", 5, "ggpd"),
         )
 
         private val FIRST_CHANNEL_OF_TENANT: Map<String, String> =
             CHANNEL_MAP.entries.groupBy { it.value.tenantId }
                 .mapValues { (_, list) -> list.first().key }
 
+        /** 超高清频道走独立 gq CDN，referer/pullKey 与普通频道不同，分片回源按该频道鉴权 */
+        private val SEGMENT_CHANNEL_BY_HOST = mapOf(
+            "bdrmtvzb-gq.lnyun.com.cn" to "fe727801ed75369af5252e88f97d0a7b",
+        )
+
         val CHANNELS: List<TvChannel> = CHANNEL_MAP.map { (id, info) ->
-            TvChannel("liaoning", "liaoning-$id", info.name, "北斗融媒")
+            val source = if (info.tenantId == "shenyang") "云盛京" else "北斗融媒"
+            TvChannel("liaoning", "liaoning-$id", info.name, source)
         }
 
-        private const val UA = "okhttp/4.12.0"
+        private const val UA = "okhttp/5.3.2"
+        private const val YUNSHENGJING_UA =
+            "Mozilla/5.0 (Linux; Android 7.1.2) AppleWebKit/537.36"
+        private const val YUNSHENGJING_API_BASE =
+            "https://app.yunshengjing.com/tenma01ds_tvradio"
+        private const val YUNSHENGJING_STREAM_HOST =
+            "miku-live-hls-ysj-tv.yunshengjing.com"
         private const val REQUEST_TIMEOUT_MS = 10000
         private const val CATALOG_TTL_MS = 10 * 60 * 1000L
         private const val CATALOG_RETRY_MS = 60 * 1000L
@@ -98,8 +138,9 @@ class LiaoningProvider : TvProvider {
         private const val MAX_API_BYTES = 512 * 1024
         private const val MAX_MANIFEST_BYTES = 512 * 1024
 
-        private val CHANNEL_ID_RE = Regex("^[a-f0-9]{32}$", RegexOption.IGNORE_CASE)
+        private val CHANNEL_ID_RE = Regex("^[a-f0-9]{32}$")
         private val PULL_KEY_RE = Regex("^[A-Za-z0-9]{1,64}$")
+        private val STREAM_NAME_RE = Regex("^[A-Za-z0-9_-]{1,64}$")
         private val REFERER_RE = Regex("^https?://[a-z0-9-]+\\.bdy\\.lnyun\\.com\\.cn/?$")
         private val RANDOM = SecureRandom()
 
@@ -142,6 +183,25 @@ class LiaoningProvider : TvProvider {
 
         @Volatile
         private var apiCooldownUntil = 0L
+
+        private fun hostOf(u: URL): String =
+            u.host.orEmpty().substringBefore(':').lowercase()
+
+        private fun isYunshengjingStreamHost(hostname: String): Boolean {
+            val host = hostname.lowercase()
+            return host == YUNSHENGJING_STREAM_HOST ||
+                host == "cloudvdn.com" ||
+                host.endsWith(".cloudvdn.com")
+        }
+
+        private fun normalizeLogo(raw: String): String {
+            val trimmed = raw.trim()
+            return if (trimmed.startsWith("http://", ignoreCase = true)) {
+                "https://" + trimmed.substring("http://".length)
+            } else {
+                trimmed
+            }
+        }
 
         /** 解析 PKCS#1 DER 的 RSAPrivateKey（Android 4.3 的 KeyFactory 不接受裸 PKCS#1） */
         private fun derValue(bytes: ByteArray, start: Int): Pair<ByteArray, Int> {
@@ -235,27 +295,39 @@ class LiaoningProvider : TvProvider {
             return HttpUtil.b64Encode("$digit$a$b$c$d$seconds".toByteArray(Charsets.UTF_8)) + digest
         }
 
-        private fun decodeOauth(payload: JSONObject, streamHost: String): OauthResult {
+        private fun decodeOauth(payload: JSONObject, allowedHosts: List<String>): OauthResult {
             val data = when (val raw = payload.opt("data")) {
-                is String -> JSONObject(raw)
+                is String -> try { JSONObject(raw) } catch (e: Exception) { throw RuntimeException("直播鉴权 CDN 不匹配") }
                 is JSONObject -> raw
                 else -> throw RuntimeException("直播鉴权 CDN 不匹配")
             }
-            if (payload.optInt("code", -1) != 200 || data.optString("domain") != streamHost) {
+            val domain = data.optString("domain").trim()
+            if (payload.optInt("code", -1) != 200 || domain !in allowedHosts) {
                 throw RuntimeException("直播鉴权 CDN 不匹配")
             }
             val remaining = when (val raw = data.opt("referTimeOut")) {
-                is Number -> raw.toLong()
-                is String -> raw.trim().toLongOrNull() ?: raw.trim().toDoubleOrNull()?.toLong() ?: 0L
-                else -> 0L
+                is Number -> raw.toDouble()
+                is String -> raw.trim().toDoubleOrNull() ?: 0.0
+                else -> 0.0
             }
-            if (remaining <= 0L) throw RuntimeException("直播鉴权已过期")
+            if (!remaining.isFinite() || remaining <= 0.0) throw RuntimeException("直播鉴权已过期")
+            val streamName = data.optString("streamName").trim()
+            if (!STREAM_NAME_RE.matches(streamName)) throw RuntimeException("直播流名称格式错误")
+            val appName = data.optString("appName").trim()
+            if (!STREAM_NAME_RE.matches(appName)) throw RuntimeException("直播应用名称格式错误")
             val pullKey = decryptValue(data.opt("pullKey"))
             val refer = decryptValue(data.opt("refer"))
             if (!PULL_KEY_RE.matches(pullKey)) throw RuntimeException("直播拉流密钥格式错误")
             val referer = if (refer.startsWith("http://") || refer.startsWith("https://")) refer else "http://$refer"
             if (!REFERER_RE.matches(referer)) throw RuntimeException("直播 Referer 格式错误")
-            return OauthResult(pullKey, referer, remaining)
+            return OauthResult(
+                pullKey = pullKey,
+                referer = referer,
+                remainingSeconds = remaining.toLong(),
+                appName = appName,
+                streamName = streamName,
+                streamHost = domain,
+            )
         }
 
         fun signStreamUrl(rawUrl: String, tenantId: String, pullKey: String, now: Long = System.currentTimeMillis()): String {
@@ -266,7 +338,7 @@ class LiaoningProvider : TvProvider {
                 throw RuntimeException("播放地址不是该北斗融媒租户的 HTTPS HLS")
             }
             val path = u.path ?: ""
-            if (u.protocol != "https" || u.host?.lowercase() != tenant.streamHost ||
+            if (u.protocol != "https" || hostOf(u) !in tenant.streamHosts ||
                 !path.endsWith(".m3u8", ignoreCase = true)
             ) {
                 throw RuntimeException("播放地址不是该北斗融媒租户的 HTTPS HLS")
@@ -344,10 +416,10 @@ class LiaoningProvider : TvProvider {
         }
 
         /** 从一个 tab 响应中提取正式电视节目 */
-        fun normalizePrograms(payload: JSONObject, tenantId: String): List<Pair<String, String>> {
+        private fun normalizePrograms(payload: JSONObject, tenantId: String): List<CatalogProgram> {
             val tenant = TENANT_BY_ID[tenantId] ?: return emptyList()
             val data = payload.optJSONArray("data") ?: return emptyList()
-            val out = ArrayList<Pair<String, String>>()
+            val out = ArrayList<CatalogProgram>()
             val seen = HashSet<String>()
             for (i in 0 until data.length()) {
                 val page = data.optJSONObject(i) ?: continue
@@ -358,10 +430,95 @@ class LiaoningProvider : TvProvider {
                     val id = program.optString("id").trim()
                     val ch = CHANNEL_MAP[id] ?: continue
                     if (ch.tenantId != tenant.id || !seen.add(id)) continue
-                    out.add(id to ch.name)
+                    out.add(
+                        CatalogProgram(
+                            id = id,
+                            tenantId = tenant.id,
+                            name = ch.name,
+                            logo = normalizeLogo(program.optString("cover")),
+                        ),
+                    )
                 }
             }
             return out
+        }
+
+        /** 解析云盛京 TV 接口响应，按白名单顺序映射回现有沈阳台频道 ID */
+        private fun normalizeYunshengjingRows(payload: JSONObject): List<ChannelRow> {
+            val items = payload.optJSONObject("data")?.optJSONArray("channel_info") ?: return emptyList()
+            val rows = ArrayList<ChannelRow>()
+            for ((oldId, meta) in CHANNEL_MAP) {
+                if (meta.tenantId != "shenyang") continue
+                var item: JSONObject? = null
+                for (i in 0 until items.length()) {
+                    val entry = items.optJSONObject(i) ?: continue
+                    val idRaw = entry.opt("id")
+                    val entryId = when (idRaw) {
+                        is Number -> idRaw.toInt()
+                        is String -> idRaw.trim().toIntOrNull()
+                        else -> null
+                    }
+                    val key = entry.optString("stream_key").trim()
+                    if ((meta.ysjId != null && entryId == meta.ysjId) ||
+                        (meta.ysjKey != null && key == meta.ysjKey)
+                    ) {
+                        item = entry
+                        break
+                    }
+                }
+                if (item == null) continue
+                val rawUrl = item.optString("m3u8").trim()
+                val url = try {
+                    URL(rawUrl)
+                } catch (e: Exception) {
+                    continue
+                }
+                val path = url.path ?: ""
+                if (url.protocol != "https" || hostOf(url) != YUNSHENGJING_STREAM_HOST ||
+                    !path.endsWith(".m3u8", ignoreCase = true)
+                ) {
+                    continue
+                }
+                val markImg = item.optString("mark_img")
+                val rawLogo = if (markImg.isNotEmpty()) markImg else item.optString("mark_thumb")
+                rows.add(
+                    ChannelRow(
+                        id = oldId,
+                        tenantId = "shenyang",
+                        name = meta.name,
+                        logo = normalizeLogo(rawLogo),
+                        playUrl = url.toString(),
+                    ),
+                )
+            }
+            return rows
+        }
+
+        private fun fetchYunshengjingRows(): List<ChannelRow> {
+            val res = HttpUtil.request(
+                "$YUNSHENGJING_API_BASE/Apphome/home?channel_type=1",
+                "GET",
+                mapOf(
+                    "User-Agent" to YUNSHENGJING_UA,
+                    "Accept" to "application/json",
+                    "lang" to "zh-cn",
+                ),
+                null,
+                REQUEST_TIMEOUT_MS,
+                false,
+            )
+            if (res.status !in 200..299) throw RuntimeException("HTTP ${res.status}")
+            val payload = try {
+                JSONObject(res.text())
+            } catch (e: Exception) {
+                throw RuntimeException("云盛京响应不是 JSON")
+            }
+            if (payload.optInt("code", -1) != 200) {
+                throw RuntimeException(payload.optString("msg").ifEmpty { "云盛京接口状态 ${payload.opt("code")}" })
+            }
+            val rows = normalizeYunshengjingRows(payload)
+            if (rows.isEmpty()) throw RuntimeException("沈阳台接口没有匹配到正式频道")
+            return rows
         }
 
         /** 只接受 playableType=live 及对应租户 CDN 上的 HTTPS HLS */
@@ -373,7 +530,7 @@ class LiaoningProvider : TvProvider {
             val raw = parsePageConfig(data.opt("playableUrl"))?.optString("m3u8", "").orEmpty().trim()
             return try {
                 val u = URL(raw)
-                if (u.protocol == "https" && u.host?.lowercase() == tenant.streamHost &&
+                if (u.protocol == "https" && hostOf(u) in tenant.streamHosts &&
                     (u.path ?: "").endsWith(".m3u8", ignoreCase = true)
                 ) {
                     u.toString()
@@ -385,32 +542,34 @@ class LiaoningProvider : TvProvider {
             }
         }
 
-        private fun fetchTenantRows(tenant: Tenant): List<ChannelRow> {
+        private fun fetchTenantRows(tenantId: String): List<ChannelRow> {
+            if (tenantId == "shenyang") return fetchYunshengjingRows()
+            val tenant = TENANT_BY_ID[tenantId] ?: throw RuntimeException("未知北斗融媒租户：$tenantId")
             val base = "https://${tenant.host}/cloud/apis"
             val page = requestJson("$base/facade/app/tab/page?tabId=${tenant.tabId}", tenant)
             val programs = normalizePrograms(page, tenant.id)
             if (programs.isEmpty()) throw RuntimeException("${tenant.label}“看电视”页没有匹配到正式频道")
-            val rows = ArrayList<ChannelRow>()
-            for ((id, name) in programs) {
-                try {
-                    val playable = requestJson("$base/live/api/program/getPlayableUrl?domainId=$id", tenant)
-                    val url = playableStreamOf(playable, tenant.id)
-                    if (url.isNotEmpty()) rows.add(ChannelRow(id, tenant.id, name, url))
-                } catch (e: Exception) {
-                    // 单个停播/下线频道不应拖掉同一租户的其余频道
-                }
+            // getPlayableUrl 已强限流（429），这里只读频道列表；播放地址按需由 getOauth 推导
+            return programs.map { program ->
+                ChannelRow(
+                    id = program.id,
+                    tenantId = program.tenantId,
+                    name = program.name,
+                    logo = program.logo,
+                )
             }
-            return rows
         }
 
         @Synchronized
         private fun cachedTenantCatalog(tenantId: String): TenantCatalog {
-            val tenant = TENANT_BY_ID[tenantId] ?: throw RuntimeException("未知北斗融媒租户：$tenantId")
+            if (tenantId != "shenyang" && !TENANT_BY_ID.containsKey(tenantId)) {
+                throw RuntimeException("未知北斗融媒租户：$tenantId")
+            }
             val now = System.currentTimeMillis()
             val cached = catalogCache[tenantId]
             if (cached != null && (cached.expiresAt > now || cached.retryAt > now)) return cached
             return try {
-                val rows = fetchTenantRows(tenant)
+                val rows = fetchTenantRows(tenantId)
                 if (rows.isEmpty() && cached != null && cached.rows.isNotEmpty()) {
                     catalogCache[tenantId] = cached.copy(retryAt = now + CATALOG_RETRY_MS)
                     cached.copy(retryAt = now + CATALOG_RETRY_MS)
@@ -430,7 +589,7 @@ class LiaoningProvider : TvProvider {
         @Synchronized
         private fun cachedTenantAuth(tenant: Tenant, channelId: String): OauthResult {
             val now = System.currentTimeMillis()
-            val cached = authCache[tenant.id]
+            val cached = authCache[channelId]
             val cachedAuth = cached?.auth
             if (cached != null && cachedAuth != null && cached.expiresAt > now) return cachedAuth
             if (cached != null && cached.retryAt > now) {
@@ -439,15 +598,16 @@ class LiaoningProvider : TvProvider {
             return try {
                 val base = "https://${tenant.host}/cloud/apis"
                 val sign = createOauthSign(channelId, now)
-                val url = "$base/live/api/domain/getOauth?domainId=$channelId&version=6&sign=$sign"
-                val payload = requestJson(url, tenant, method = "POST")
-                val auth = decodeOauth(payload, tenant.streamHost)
+                val params = "domainId=" + URLEncoder.encode(channelId, "UTF-8") +
+                    "&version=6&sign=" + URLEncoder.encode(sign, "UTF-8")
+                val payload = requestJson("$base/live/api/domain/getOauth?$params", tenant, method = "POST")
+                val auth = decodeOauth(payload, tenant.streamHosts)
                 // referTimeOut 为剩余秒数，提前 30 秒刷新并至多缓存 10 分钟
                 val ttl = Math.max(0L, Math.min(AUTH_TTL_MS, auth.remainingSeconds * 1000L - 30000L))
-                authCache[tenant.id] = AuthCache(auth, System.currentTimeMillis() + ttl)
+                authCache[channelId] = AuthCache(auth, System.currentTimeMillis() + ttl)
                 auth
             } catch (e: Exception) {
-                authCache[tenant.id] = AuthCache(retryAt = System.currentTimeMillis() + AUTH_RETRY_MS, error = e.message ?: "鉴权失败")
+                authCache[channelId] = AuthCache(retryAt = System.currentTimeMillis() + AUTH_RETRY_MS, error = e.message ?: "鉴权失败")
                 throw e
             }
         }
@@ -455,7 +615,8 @@ class LiaoningProvider : TvProvider {
         private fun parseChannelId(vodId: String?): String {
             val raw = vodId?.trim().orEmpty()
             val id = if (raw.startsWith("liaoning-")) raw.substring("liaoning-".length) else raw
-            return if (CHANNEL_ID_RE.matches(id) && CHANNEL_MAP.containsKey(id)) id.lowercase() else ""
+            val normalized = id.lowercase()
+            return if (CHANNEL_ID_RE.matches(normalized) && CHANNEL_MAP.containsKey(normalized)) normalized else ""
         }
 
         private fun rewriteManifest(text: String, baseUrl: String, upstreamFinalUrl: String): String {
@@ -490,21 +651,24 @@ class LiaoningProvider : TvProvider {
             }
         }
 
-        private fun mediaHeaders(referer: String): Map<String, String> = mapOf(
-            "User-Agent" to UA,
-            "Referer" to referer,
-            "Accept" to "*/*",
-        )
+        private fun mediaHeaders(userAgent: String, referer: String): Map<String, String> {
+            val headers = LinkedHashMap<String, String>()
+            headers["User-Agent"] = userAgent
+            if (referer.isNotEmpty()) headers["Referer"] = referer
+            headers["Accept"] = "*/*"
+            return headers
+        }
 
         private fun requestMedia(
             url: String,
+            userAgent: String,
             referer: String,
             timeoutMs: Int,
             maxRedirects: Int,
         ): HttpUtil.Response {
             var cur = url
             for (i in 0..maxRedirects) {
-                val res = HttpUtil.request(cur, "GET", mediaHeaders(referer), null, timeoutMs, false)
+                val res = HttpUtil.request(cur, "GET", mediaHeaders(userAgent, referer), null, timeoutMs, false)
                 val loc = res.header("Location")
                 if (res.status in arrayOf(301, 302, 303, 307, 308) && !loc.isNullOrEmpty() && i < maxRedirects) {
                     cur = HttpUtil.resolveUrl(cur, loc)
@@ -522,24 +686,48 @@ class LiaoningProvider : TvProvider {
         val channelId = parseChannelId(params["vodId"])
         if (channelId.isEmpty()) throw ApiError(404, "辽宁频道引用无效")
         val info = CHANNEL_MAP[channelId] ?: throw ApiError(404, "辽宁频道引用无效")
-        val tenant = TENANT_BY_ID[info.tenantId] ?: throw ApiError(404, "未知北斗融媒租户")
         return try {
-            val rows = cachedTenantCatalog(tenant.id).rows
-            val row = rows.firstOrNull { it.id == channelId }
-                ?: throw ApiError(404, "${tenant.label}频道当前不在官方电视列表中")
-            val auth = cachedTenantAuth(tenant, channelId)
-            val signed = signStreamUrl(row.url, tenant.id, auth.pullKey)
-            val res = requestMedia(signed, auth.referer, REQUEST_TIMEOUT_MS, 3)
+            val url: String
+            val referer: String
+            if (info.tenantId == "shenyang") {
+                var row: ChannelRow? = null
+                try {
+                    row = cachedTenantCatalog("shenyang").rows.firstOrNull { it.id == channelId }
+                } catch (ignored: Exception) {
+                    // 目录接口临时不可用时，沈阳台仍可用已知 stream_key 直接播放
+                }
+                val fallbackKey = info.ysjKey?.takeIf { it.isNotEmpty() }
+                    ?: throw ApiError(404, "辽宁频道缺少播放标识")
+                url = row?.playUrl?.takeIf { it.isNotEmpty() }
+                    ?: "https://$YUNSHENGJING_STREAM_HOST/ysj-tv/$fallbackKey.m3u8"
+                referer = ""
+            } else {
+                val tenant = TENANT_BY_ID[info.tenantId] ?: throw ApiError(404, "未知北斗融媒租户")
+                val rows = cachedTenantCatalog(tenant.id).rows
+                val row = rows.firstOrNull { it.id == channelId }
+                    ?: throw ApiError(404, "${tenant.label}频道当前不在官方电视列表中")
+                val auth = cachedTenantAuth(tenant, channelId)
+                val streamUrl = "https://${auth.streamHost}/${auth.appName}/${auth.streamName}.m3u8"
+                url = signStreamUrl(streamUrl, tenant.id, auth.pullKey)
+                referer = auth.referer
+            }
+            val host = try {
+                hostOf(URL(url))
+            } catch (e: Exception) {
+                ""
+            }
+            val userAgent = if (isYunshengjingStreamHost(host)) YUNSHENGJING_UA else UA
+            val res = requestMedia(url, userAgent, referer, REQUEST_TIMEOUT_MS, 3)
             if (res.status !in 200..299) throw RuntimeException("upstream playlist ${res.status}")
             val text = res.text()
             if (!text.trimStart().startsWith("#EXTM3U")) throw RuntimeException("upstream playlist invalid")
             PlaylistResult.M3u8(
-                rewriteManifest(text, baseUrl, res.finalUrl.ifEmpty { signed }),
+                rewriteManifest(text, baseUrl, res.finalUrl.ifEmpty { url }),
             )
         } catch (e: ApiError) {
             throw e
         } catch (e: Exception) {
-            throw ApiError(502, "北斗融媒链接请求失败：${e.message ?: e.javaClass.simpleName}")
+            throw ApiError(502, "辽宁直播链接请求失败：${e.message ?: e.javaClass.simpleName}")
         }
     }
 
@@ -552,13 +740,24 @@ class LiaoningProvider : TvProvider {
         } catch (e: Exception) {
             throw ApiError(403, "invalid url")
         }
-        val tenant = TENANT_BY_STREAM_HOST[u.host?.lowercase()]
-            ?: throw ApiError(403, "host not allowed")
         if (u.protocol != "https") throw ApiError(403, "invalid url")
-        val channelId = FIRST_CHANNEL_OF_TENANT[tenant.id].orEmpty()
         return try {
-            val auth = cachedTenantAuth(tenant, channelId)
-            val res = requestMedia(u.toString(), auth.referer, 15000, 3)
+            val host = hostOf(u)
+            val userAgent: String
+            val referer: String
+            if (isYunshengjingStreamHost(host)) {
+                userAgent = YUNSHENGJING_UA
+                referer = ""
+            } else {
+                val tenant = TENANT_BY_STREAM_HOST[host]
+                    ?: throw ApiError(403, "host not allowed")
+                val channelId = SEGMENT_CHANNEL_BY_HOST[host]
+                    ?: FIRST_CHANNEL_OF_TENANT[tenant.id].orEmpty()
+                val auth = cachedTenantAuth(tenant, channelId)
+                userAgent = UA
+                referer = auth.referer
+            }
+            val res = requestMedia(u.toString(), userAgent, referer, 15000, 3)
             if (res.status !in 200..299) throw RuntimeException("upstream segment ${res.status}")
             val ct = res.header("Content-Type").orEmpty().lowercase()
             val prefix = String(res.body, 0, minOf(7, res.body.size), Charsets.UTF_8)
@@ -579,7 +778,7 @@ class LiaoningProvider : TvProvider {
         } catch (e: ApiError) {
             throw e
         } catch (e: Exception) {
-            throw ApiError(502, "北斗融媒分片请求失败：${e.message ?: e.javaClass.simpleName}")
+            throw ApiError(502, "辽宁直播分片请求失败：${e.message ?: e.javaClass.simpleName}")
         }
     }
 }
