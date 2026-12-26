@@ -2,6 +2,7 @@ package com.clearotttv.tv.api
 
 import com.clearotttv.tv.provider.AdyProvider
 import com.clearotttv.tv.provider.ApiError
+import com.clearotttv.tv.provider.CbnProvider
 import com.clearotttv.tv.provider.CctvProvider
 import com.clearotttv.tv.provider.Diagnostics
 import com.clearotttv.tv.provider.ChannelCatalog
@@ -35,7 +36,7 @@ import java.io.ByteArrayInputStream
  *   GET /api/{module}/video?vodId=xxx -> m3u8 或 302 直链
  *   GET /api/{module}/seg?u=xxx       -> 分片代理，支持 Range（hndj 为 /api/hndj/ts?tsurl=xxx）
  *   GET /api/migu/info?vodId=xxx      -> 咪咕频道信息
- *   GET /api/m3u?groups=央视,卫视      -> 聚合 m3u（央视/卫视/教育/数字付费/各省/电影/电视剧/少儿/其它）
+ *   GET /api/m3u?groups=央视,卫视      -> 聚合 m3u（央视/卫视/全国公共/数字付费/各省/电影/电视剧/少儿/其它）
  *   GET /api/channels                 -> 聚合频道清单 JSON
  */
 class TvApiServer(port: Int) : NanoHTTPD(port) {
@@ -59,6 +60,7 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
             XuexiProvider(),
             MiguProvider(),
             CctvProvider(),
+            CbnProvider(),
             GdtvProvider(),
             YspProvider(),
             AdyProvider(),

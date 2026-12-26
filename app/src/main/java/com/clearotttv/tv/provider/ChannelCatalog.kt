@@ -36,7 +36,7 @@ object ChannelCatalog {
 
     private const val GROUP_CCTV = "央视"
     private const val GROUP_WS = "卫视"
-    private const val GROUP_EDU = "教育"
+    private const val GROUP_PUBLIC = "全国公共"
     private const val GROUP_PAID = "数字付费"
     private const val GROUP_MOVIE = "电影"
     private const val GROUP_DRAMA = "电视剧"
@@ -50,21 +50,22 @@ object ChannelCatalog {
         "湖南", "广东", "广西", "海南", "四川", "贵州", "云南", "西藏", "陕西",
         "甘肃", "青海", "宁夏", "新疆", "香港", "台湾", "澳门",
     )
-    private val TV_GROUP_ORDER = listOf(GROUP_CCTV, GROUP_WS, GROUP_EDU, GROUP_PAID) +
+    private val TV_GROUP_ORDER = listOf(GROUP_CCTV, GROUP_WS, GROUP_PUBLIC, GROUP_PAID) +
         PROVINCES + listOf(GROUP_MOVIE, GROUP_DRAMA, GROUP_KID, GROUP_OTHER)
     private val RADIO_GROUP_ORDER = listOf(GROUP_NATIONAL) +
         PROVINCES + listOf(GROUP_OTHER)
-    private val GROUP_ORDER = listOf(GROUP_CCTV, GROUP_WS, GROUP_EDU, GROUP_PAID, GROUP_NATIONAL) +
+    private val GROUP_ORDER = listOf(GROUP_CCTV, GROUP_WS, GROUP_PUBLIC, GROUP_PAID, GROUP_NATIONAL) +
         PROVINCES + listOf(GROUP_MOVIE, GROUP_DRAMA, GROUP_KID, GROUP_OTHER)
 
     private val MODULE_PRIORITY = listOf(
-        "cctv", "migu", "ysp", "xuexi", "gdtv", "jstv", "cztv", "jxntv", "fjtv",
+        "cctv", "cbn", "migu", "ysp", "xuexi", "gdtv", "jstv", "cztv", "jxntv", "fjtv",
         "sztv", "kankan", "hn", "fhx", "xhnc", "hndj", "qtv", "tianjin", "liaoning", "dalian", "ady",
     )
 
     // 各源默认质量（按实际播放分片抽样实测），同频道名时高分辨率/高码率来源排前面
     private val MODULE_QUALITY = mapOf(
         "ysp" to Quality(1920, 1080, 3300),
+        "cbn" to Quality(1920, 1080, 2300),
         "jstv" to Quality(1920, 1080, 2500),
         "kankan" to Quality(1920, 1080, 2300),
         "sztv" to Quality(1920, 1080, 2250),
@@ -207,7 +208,7 @@ object ChannelCatalog {
         "金色学堂", "都市剧场", "欢笑剧场", "极速汽车", "生活时尚", "七彩戏剧",
         "幸福彩", "新视觉", "动漫秀场",
     )
-    private val EDU_KEYWORDS = listOf("教育", "教科", "中国教育电视台")
+    private val EDU_KEYWORDS = listOf("教育", "教科")
     private val KID_KEYWORDS = listOf("少儿", "卡通", "动画", "炫动")
     private val DRAMA_KEYWORDS = listOf("电视剧", "剧场", "经典剧")
     private val MOVIE_KEYWORDS = listOf("电影", "影视", "影迷", "放映厅")
@@ -247,6 +248,7 @@ object ChannelCatalog {
     private fun buildEntries(): List<Entry> {
         val all = ArrayList<TvChannel>()
         all.addAll(CctvProvider.CHANNELS)
+        all.addAll(CbnProvider.CHANNELS)
         all.addAll(MiguProvider.CHANNELS)
         all.addAll(YspProvider.CHANNELS)
         all.addAll(XuexiProvider.CHANNELS)
@@ -393,7 +395,8 @@ object ChannelCatalog {
         if (PAID_KEYWORDS.any { name.contains(it) }) return GROUP_PAID
         if (name.startsWith("CCTV") || name.startsWith("CGTN")) return GROUP_CCTV
         if (name.contains("卫视")) return GROUP_WS
-        if (EDU_KEYWORDS.any { name.contains(it) }) return GROUP_EDU
+        if (ch.module == "cbn" || name.startsWith("中国教育电视台")) return GROUP_PUBLIC
+        if (EDU_KEYWORDS.any { name.contains(it) }) provinceOf(ch.module, name)?.let { return it }
         if (ch.module == "xuexi") return GROUP_OTHER
         if (KID_KEYWORDS.any { name.contains(it) }) return GROUP_KID
         if (DRAMA_KEYWORDS.any { name.contains(it) }) return GROUP_DRAMA
@@ -455,9 +458,10 @@ object ChannelCatalog {
         return 6000
     }
 
-    private fun eduRank(name: String): Int {
-        Regex("^中国教育电视台(\\d+)").find(name)?.let { return it.groupValues[1].toIntOrNull() ?: 99 }
-        return 100
+    private fun publicRank(name: String): Int {
+        if (name == "重温经典") return 0
+        Regex("^中国教育电视台(\\d+)").find(name)?.let { return 10 + (it.groupValues[1].toIntOrNull() ?: 99) }
+        return 1000
     }
 
     /** 同频道名来源排序：分辨率高优先，其次码率高，最后沿用源优先级 */
@@ -489,8 +493,8 @@ object ChannelCatalog {
                 compareBy<Entry> { SATELLITE_RANK[it.name] ?: 999 }.thenBy { it.name }
             )
         )
-        GROUP_EDU -> list.sortedWith(
-            withQualityOrder(compareBy<Entry> { eduRank(it.name) }.thenBy { it.name })
+        GROUP_PUBLIC -> list.sortedWith(
+            withQualityOrder(compareBy<Entry> { publicRank(it.name) }.thenBy { it.name })
         )
         else -> list.sortedWith(
             withQualityOrder(
@@ -545,7 +549,7 @@ object ChannelCatalog {
         return out
     }
 
-    /** 生成 m3u：groups 可指定分组顺序，默认按 央视/卫视/教育/数字付费/各省/电影/电视剧/少儿/其它 */
+    /** 生成 m3u：groups 可指定分组顺序，默认按 央视/卫视/全国公共/数字付费/各省/电影/电视剧/少儿/其它 */
     fun buildM3u(baseUrl: String, groupsParam: String?): String {
         val sb = StringBuilder("#EXTM3U\n")
         for (group in parseGroups(groupsParam)) {
