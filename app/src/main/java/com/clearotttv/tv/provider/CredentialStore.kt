@@ -5,10 +5,9 @@ import android.content.SharedPreferences
 
 data class FhxCredentials(
     val user: String = "",
-    val password: String = "",
-    val ticket: String = ""
+    val password: String = ""
 ) {
-    val configured: Boolean get() = user.isNotEmpty() && password.isNotEmpty() && ticket.isNotEmpty()
+    val configured: Boolean get() = user.isNotEmpty() && password.isNotEmpty()
 }
 
 data class CbnCredentials(
@@ -26,7 +25,6 @@ object CredentialStore {
     private const val PREFS_NAME = "clearotttv_credentials"
     private const val KEY_FHX_USER = "FHX_USER"
     private const val KEY_FHX_PASSWORD = "FHX_PASSWORD"
-    private const val KEY_FHX_TICKET = "FHX_TICKET"
     private const val KEY_CBN_PHONE = "CBN_PHONE"
     private const val KEY_CBN_UID = "CBN_UID"
     private const val KEY_CBN_TOKEN = "CBN_TOKEN"
@@ -34,7 +32,6 @@ object CredentialStore {
     private data class State(
         val fhxUser: String = "",
         val fhxPassword: String = "",
-        val fhxTicket: String = "",
         val cbnPhone: String = "",
         val cbnUid: String = "",
         val cbnToken: String = ""
@@ -57,7 +54,6 @@ object CredentialStore {
         state = State(
             fhxUser = p.getString(KEY_FHX_USER, "").orEmpty(),
             fhxPassword = p.getString(KEY_FHX_PASSWORD, "").orEmpty(),
-            fhxTicket = p.getString(KEY_FHX_TICKET, "").orEmpty(),
             cbnPhone = p.getString(KEY_CBN_PHONE, "").orEmpty(),
             cbnUid = p.getString(KEY_CBN_UID, "").orEmpty(),
             cbnToken = p.getString(KEY_CBN_TOKEN, "").orEmpty()
@@ -69,7 +65,7 @@ object CredentialStore {
 
     fun fhxCredentials(): FhxCredentials {
         val s = state
-        return FhxCredentials(s.fhxUser, s.fhxPassword, s.fhxTicket)
+        return FhxCredentials(s.fhxUser, s.fhxPassword)
     }
 
     fun cbnCredentials(): CbnCredentials {
@@ -80,19 +76,17 @@ object CredentialStore {
     fun cbnPhone(): String = state.cbnPhone
 
     @Synchronized
-    fun saveFhx(user: String?, password: String?, ticket: String?) {
+    fun saveFhx(user: String?, password: String?) {
         val s = state
         val next = s.copy(
             fhxUser = user ?: s.fhxUser,
-            fhxPassword = password ?: s.fhxPassword,
-            fhxTicket = ticket ?: s.fhxTicket
+            fhxPassword = password ?: s.fhxPassword
         )
         if (next == s) return
         state = next
         prefs?.edit()
             ?.putString(KEY_FHX_USER, next.fhxUser)
             ?.putString(KEY_FHX_PASSWORD, next.fhxPassword)
-            ?.putString(KEY_FHX_TICKET, next.fhxTicket)
             ?.apply()
         version++
     }

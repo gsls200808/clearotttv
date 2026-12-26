@@ -46,13 +46,13 @@ class FhxProvider : TvProvider {
                 }
                 return ""
             }
-            val signature = "${credentials.user}\n${credentials.password}\n${credentials.ticket}"
+            val signature = "${credentials.user}\n${credentials.password}"
             val now = System.currentTimeMillis()
             if (signature != tokenSignature || now > tokenExpiresAt) {
                 synchronized(tokenLock) {
                     val current = System.currentTimeMillis()
                     if (signature != tokenSignature || current > tokenExpiresAt) {
-                        val result = FhxAuth.login(credentials.user, credentials.password, credentials.ticket)
+                        val result = FhxAuth.login(credentials.user, credentials.password)
                         accessToken = result.token
                         tokenSignature = signature
                         tokenExpiresAt = current + if (result.token.isNotEmpty()) {

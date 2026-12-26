@@ -10,7 +10,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * 局域网凭据管理后端，对应 NestJS src/credential/credential.service.ts。
- * 凤凰秀：账号/密码/Ticket 换取 FHD 播放 token。
+ * 凤凰秀：账号/密码换取 FHD 播放 token（访问票据由客户端自动生成）。
  * 中国广电：短信验证码登录保存 uId/token，解锁完整频道并用于播放鉴权。
  */
 object CredentialService {
@@ -63,8 +63,7 @@ object CredentialService {
             whenConfigured = "FHD",
             fields = listOf(
                 FieldDef("user", "FHX_USER", "账号", true, false),
-                FieldDef("password", "FHX_PASSWORD", "密码", true, true),
-                FieldDef("ticket", "FHX_TICKET", "Ticket", true, true)
+                FieldDef("password", "FHX_PASSWORD", "密码", true, true)
             )
         ),
         ProviderDef(
@@ -97,8 +96,7 @@ object CredentialService {
         if (updates.isEmpty()) throw ApiError(400, "请至少填写一项要更新的凭据")
         CredentialStore.saveFhx(
             user = updates["FHX_USER"],
-            password = updates["FHX_PASSWORD"],
-            ticket = updates["FHX_TICKET"]
+            password = updates["FHX_PASSWORD"]
         )
         validityCache.remove("fhx")
         return credentialsJson(false, updates.keys.toList())
@@ -204,7 +202,6 @@ object CredentialService {
     private fun rawCredential(env: String): String = when (env) {
         "FHX_USER" -> CredentialStore.fhxCredentials().user
         "FHX_PASSWORD" -> CredentialStore.fhxCredentials().password
-        "FHX_TICKET" -> CredentialStore.fhxCredentials().ticket
         "CBN_PHONE" -> CredentialStore.cbnPhone()
         "CBN_UID" -> CredentialStore.cbnCredentials().uid
         "CBN_TOKEN" -> CredentialStore.cbnCredentials().token
@@ -229,7 +226,7 @@ object CredentialService {
         val result = when (provider.id) {
             "fhx" -> {
                 val creds = CredentialStore.fhxCredentials()
-                val login = FhxAuth.login(creds.user, creds.password, creds.ticket)
+                val login = FhxAuth.login(creds.user, creds.password)
                 VerifyResult(login.token.isNotEmpty(), login.message, login.token)
             }
             else -> {
@@ -252,7 +249,7 @@ object CredentialService {
     private fun credentialSignature(providerId: String): String = when (providerId) {
         "fhx" -> {
             val creds = CredentialStore.fhxCredentials()
-            HttpUtil.sha256Hex("${creds.user}\n${creds.password}\n${creds.ticket}")
+            HttpUtil.sha256Hex("${creds.user}\n${creds.password}")
         }
         else -> {
             val creds = CredentialStore.cbnCredentials()
