@@ -36,6 +36,9 @@ object HttpUtil {
     /** 仅广电云域名使用：内置 Certum 根证书，兼容老电视的过期信任库 */
     internal val adyTlsFactory: SSLSocketFactory by lazy { wrapFactory(AdyTrust.socketFactory) }
 
+    /** 仅中国广电域名使用：内置 CFCA 证书链，兼容老电视缺失根证书 */
+    internal val cbnTlsFactory: SSLSocketFactory by lazy { wrapFactory(CbnTrust.socketFactory) }
+
     private fun wrapFactory(base: SSLSocketFactory): SSLSocketFactory = object : SSLSocketFactory() {
         private fun prepare(s: SSLSocket, host: String?): Socket {
             setSni(s, host)
@@ -75,10 +78,15 @@ object HttpUtil {
         override fun getSupportedCipherSuites(): Array<String> = base.supportedCipherSuites
     }
 
-    internal fun factoryFor(host: String): SSLSocketFactory =
-        if (host.equals("bapi.guangdianyun.tv", ignoreCase = true) ||
-            host.endsWith(".guangdianyun.tv", ignoreCase = true)
-        ) adyTlsFactory else tlsFactory
+    internal fun factoryFor(host: String): SSLSocketFactory = when {
+        host.equals("bapi.guangdianyun.tv", ignoreCase = true) ||
+            host.endsWith(".guangdianyun.tv", ignoreCase = true) -> adyTlsFactory
+
+        host.equals("5gtv.com.cn", ignoreCase = true) ||
+            host.endsWith(".5gtv.com.cn", ignoreCase = true) -> cbnTlsFactory
+
+        else -> tlsFactory
+    }
 
     fun request(
         url: String,
