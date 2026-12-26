@@ -243,7 +243,21 @@ object ChannelCatalog {
         "凤凰" to "香港", "台湾" to "台湾", "澳门" to "澳门",
     ).sortedByDescending { it.first.length }
 
-    private val entries: List<Entry> by lazy { buildEntries() }
+    private data class CachedEntries(val version: Int, val list: List<Entry>)
+
+    @Volatile
+    private var entriesCache: CachedEntries? = null
+
+    /** 凭据变化（CredentialStore.version 递增）后重建频道目录，使中国广电频道随配置启停 */
+    @Synchronized
+    private fun currentEntries(): List<Entry> {
+        val version = CredentialStore.version
+        val cached = entriesCache
+        if (cached != null && cached.version == version) return cached.list
+        val built = buildEntries()
+        entriesCache = CachedEntries(version, built)
+        return built
+    }
 
     private fun buildEntries(): List<Entry> {
         val all = ArrayList<TvChannel>()
@@ -528,8 +542,9 @@ object ChannelCatalog {
     }
 
     fun orderedEntries(): List<Entry> {
+        val all = currentEntries()
         val out = ArrayList<Entry>()
-        for (group in GROUP_ORDER) out.addAll(sortGroup(group, entries.filter { it.group == group }))
+        for (group in GROUP_ORDER) out.addAll(sortGroup(group, all.filter { it.group == group }))
         return out
     }
 
@@ -537,9 +552,10 @@ object ChannelCatalog {
     fun mergedByGroup(kind: ChannelKind = ChannelKind.TV): List<Pair<String, List<MergedChannel>>> {
         val wantRadio = kind == ChannelKind.RADIO
         val order = if (wantRadio) RADIO_GROUP_ORDER else TV_GROUP_ORDER
+        val all = currentEntries()
         val out = ArrayList<Pair<String, List<MergedChannel>>>()
         for (group in order) {
-            val sorted = sortGroup(group, entries.filter { it.group == group && it.isRadio == wantRadio })
+            val sorted = sortGroup(group, all.filter { it.group == group && it.isRadio == wantRadio })
             if (sorted.isEmpty()) continue
             val byName = LinkedHashMap<String, MutableList<Entry>>()
             for (e in sorted) byName.getOrPut(e.name) { ArrayList() }.add(e)
@@ -552,8 +568,9 @@ object ChannelCatalog {
     /** 生成 m3u：groups 可指定分组顺序，默认按 央视/卫视/全国公共/数字付费/各省/电影/电视剧/少儿/其它 */
     fun buildM3u(baseUrl: String, groupsParam: String?): String {
         val sb = StringBuilder("#EXTM3U\n")
+        val all = currentEntries()
         for (group in parseGroups(groupsParam)) {
-            for (e in sortGroup(group, entries.filter { it.group == group })) {
+            for (e in sortGroup(group, all.filter { it.group == group })) {
                 val epg = e.epgId
                 val tvgId = epg ?: "${e.module}-${e.vodId}"
                 sb.append("#EXTINF:-1 tvg-id=\"").append(escapeAttr(tvgId))

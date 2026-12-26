@@ -23,6 +23,7 @@ import androidx.media3.ui.PlayerView
 import com.clearotttv.tv.api.ApiForegroundService
 import com.clearotttv.tv.playback.PlaybackRecovery
 import com.clearotttv.tv.provider.ChannelCatalog
+import com.clearotttv.tv.provider.CredentialStore
 import com.clearotttv.tv.ui.ChannelOverlayView
 import com.clearotttv.tv.ui.RemoteKeyDispatcher
 import com.clearotttv.tv.ui.SystemMenuView
@@ -60,6 +61,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
 
+        CredentialStore.init(applicationContext)
         ApiForegroundService.start(this)
 
         recovery = PlaybackRecovery(
@@ -256,6 +258,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showGroupMenu() {
         overlay.visibility = View.VISIBLE
+        overlay.reloadIfNeeded()
         overlay.focusCurrentPlaying()
     }
 

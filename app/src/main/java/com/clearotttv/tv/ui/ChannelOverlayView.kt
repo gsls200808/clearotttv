@@ -15,6 +15,7 @@ import android.widget.ListView
 import android.widget.TextView
 import com.clearotttv.tv.provider.ChannelCatalog
 import com.clearotttv.tv.provider.ChannelKind
+import com.clearotttv.tv.provider.CredentialStore
 
 /**
  * 透明频道选择层：左侧分组列表，OK 后在右侧展开该组频道；同名频道合并为一行，左右切换来源。
@@ -45,6 +46,7 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
     private var playingKey: String? = null
     private var suppressGroupSelection = false
     private var suppressChannelSelection = false
+    private var catalogVersion = CredentialStore.version
 
     init {
         orientation = HORIZONTAL
@@ -173,6 +175,44 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
     }
 
     fun modeLabel(): String = if (currentMode == ChannelKind.RADIO) "广播" else "电视"
+
+    /** 凭据保存后重建频道分组（中国广电频道随凭据启停），尽量保持当前选中频道 */
+    fun reloadIfNeeded() {
+        val version = CredentialStore.version
+        if (version == catalogVersion) return
+        catalogVersion = version
+        val targetGroups = ChannelCatalog.mergedByGroup(currentMode)
+        groups = targetGroups
+        buildChannelNumbers()
+        val keepKey = playingKey ?: currentChannel?.let { key(it) }
+        currentChannels.clear()
+        currentChannel = null
+        currentSourceIndex = 0
+        currentGroupIndex = 0
+        selectedPosition = 0
+        val restoredGroup = if (keepKey != null) {
+            groups.indexOfFirst { (_, channels) -> channels.any { key(it) == keepKey } }
+        } else {
+            -1
+        }
+        if (restoredGroup >= 0) {
+            currentGroupIndex = restoredGroup
+            loadGroup(restoredGroup, false)
+            val restoredPos = currentChannels.indexOfFirst { key(it) == keepKey }
+            if (restoredPos >= 0) {
+                selectedPosition = restoredPos
+                val channel = currentChannels[restoredPos]
+                currentChannel = channel
+                currentSourceIndex = (rememberSource[key(channel)] ?: 0)
+                    .coerceIn(0, channel.sources.size - 1)
+            }
+        } else if (groups.isNotEmpty()) {
+            loadGroup(0, false)
+        }
+        refresh()
+        setGroupSelectionSilently(currentGroupIndex)
+        setChannelSelectionSilently(selectedPosition)
+    }
 
     /** 切换电视/广播模式，切换到目标类型并立即播放该类型上次的频道（无记录则播放第一个） */
     fun switchMode(): ChannelKind? {

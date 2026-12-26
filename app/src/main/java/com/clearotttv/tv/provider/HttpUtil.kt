@@ -83,7 +83,9 @@ object HttpUtil {
             host.endsWith(".guangdianyun.tv", ignoreCase = true) -> adyTlsFactory
 
         host.equals("5gtv.com.cn", ignoreCase = true) ||
-            host.endsWith(".5gtv.com.cn", ignoreCase = true) -> cbnTlsFactory
+            host.endsWith(".5gtv.com.cn", ignoreCase = true) ||
+            host.equals("10099.com.cn", ignoreCase = true) ||
+            host.endsWith(".10099.com.cn", ignoreCase = true) -> cbnTlsFactory
 
         else -> tlsFactory
     }

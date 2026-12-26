@@ -27,6 +27,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.clearotttv.tv.BuildConfig
 import com.clearotttv.tv.api.ApiForegroundService
+import com.clearotttv.tv.provider.CredentialStore
 import com.clearotttv.tv.provider.Diagnostics
 import com.clearotttv.tv.provider.X5Runtime
 import com.clearotttv.tv.update.AppUpdater
@@ -42,7 +43,8 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
     var modeLabelProvider: (() -> String)? = null
     var onSwitchMode: (() -> Unit)? = null
 
-    private val items = arrayOf("诊断功能", "WebView 诊断", "系统信息", "媒体信息", "电视/广播切换", "关于", "关闭菜单")
+    private val items = arrayOf("诊断功能", "凭据管理", "WebView 诊断", "系统信息", "媒体信息", "电视/广播切换", "关于", "关闭菜单")
+    private val modeItemIndex = 5
     private var selectedItem = 0
     private var showingAbout = false
     private val handler = Handler(Looper.getMainLooper())
@@ -116,7 +118,7 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
                         setPadding(dp(12), dp(10), dp(12), dp(10))
                     }
                     val selected = position == this@SystemMenuView.selectedItem
-                    tv.text = if (position == 4) {
+                    tv.text = if (position == modeItemIndex) {
                         "电视/广播切换（当前：${modeLabelProvider?.invoke() ?: "电视"}）"
                     } else {
                         items[position]
@@ -139,16 +141,17 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
             setOnItemClickListener { _, _, position, _ ->
                 when (position) {
                     0 -> runDiagnosis()
-                    1 -> runWebViewDiagnosis()
-                    2 -> showInfo(Diagnostics.systemInfo(context))
-                    3 -> showInfo(mediaInfoProvider?.invoke() ?: "暂无媒体信息")
-                    4 -> onSwitchMode?.invoke()
-                    5 -> showAbout()
-                    6 -> onClose?.invoke()
+                    1 -> showCredentialDialog()
+                    2 -> runWebViewDiagnosis()
+                    3 -> showInfo(Diagnostics.systemInfo(context))
+                    4 -> showInfo(mediaInfoProvider?.invoke() ?: "暂无媒体信息")
+                    5 -> onSwitchMode?.invoke()
+                    6 -> showAbout()
+                    7 -> onClose?.invoke()
                 }
             }
         }
-        addView(list, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48) * items.size))
+        addView(list, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44) * items.size))
 
         val divider = View(context).apply { setBackgroundColor(0x33FFFFFF) }
         addView(divider, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply { topMargin = dp(10) })
@@ -224,6 +227,79 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
         showingAbout = true
         renderAbout(AppUpdater.State(true, "准备下载更新..."))
         updater.downloadAndInstallUpdate()
+    }
+
+    private fun showCredentialDialog() {
+        CredentialStore.init(context)
+        val url = Diagnostics.lanIp()?.let { "http://$it:${ApiForegroundService.PORT}/credential" }
+        val dialog = Dialog(context)
+        val title = TextView(context).apply {
+            text = "凭据管理"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+            setTextColor(Color.WHITE)
+            setPadding(0, 0, 0, dp(10))
+        }
+        val qr = ImageView(context).apply {
+            adjustViewBounds = true
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            val bitmap = url?.let { qrBitmap(it, dp(220)) }
+            if (bitmap != null) setImageBitmap(bitmap) else visibility = GONE
+        }
+        val urlText = TextView(context).apply {
+            text = if (url != null) "配置地址：$url" else "未获取到局域网 IP，无法生成二维码"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(0xFF93C5FD.toInt())
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, dp(8), 0, dp(4))
+        }
+        val statusText = TextView(context).apply {
+            val fhx = if (CredentialStore.fhxCredentials().configured) "已配置" else "未配置"
+            val cbn = if (CredentialStore.cbnCredentials().configured) "已配置" else "未配置"
+            text = "凤凰秀：$fhx · 中国广电：$cbn"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTextColor(0xFFE5E7EB.toInt())
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, 0, 0, dp(8))
+        }
+        val hint = TextView(context).apply {
+            text = "使用手机扫描二维码，在局域网页面配置凤凰秀账号及中国广电短信登录凭据。\n" +
+                "配置后凤凰秀可切换 FHD 清晰度，中国广电解锁 CCTV/卫视频道。"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(0xFF9CA3AF.toInt())
+            setPadding(0, 0, 0, dp(10))
+        }
+        val closeButton = Button(context).apply {
+            text = "关闭"
+            isFocusable = true
+            setOnClickListener { dialog.dismiss() }
+        }
+        val actions = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.END
+            addView(closeButton, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        val root = LinearLayout(context).apply {
+            orientation = VERTICAL
+            setBackgroundColor(0xFF111827.toInt())
+            setPadding(dp(20), dp(18), dp(20), dp(16))
+            addView(title, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(
+                qr,
+                LayoutParams(dp(220), dp(220)).apply { gravity = Gravity.CENTER_HORIZONTAL }
+            )
+            addView(urlText, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(statusText, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(hint, LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(actions, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        }
+        dialog.setContentView(root)
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.window?.setLayout(
+            minOf(dp(560), resources.displayMetrics.widthPixels * 3 / 5),
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+        )
+        dialog.show()
+        closeButton.requestFocus()
     }
 
     private fun runDiagnosis() {

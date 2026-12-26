@@ -6,6 +6,7 @@ import com.clearotttv.tv.provider.CbnProvider
 import com.clearotttv.tv.provider.CctvProvider
 import com.clearotttv.tv.provider.Diagnostics
 import com.clearotttv.tv.provider.ChannelCatalog
+import com.clearotttv.tv.provider.CredentialService
 import com.clearotttv.tv.provider.CztvProvider
 import com.clearotttv.tv.provider.DalianProvider
 import com.clearotttv.tv.provider.FhxProvider
@@ -29,6 +30,7 @@ import com.clearotttv.tv.provider.XuexiProvider
 import com.clearotttv.tv.provider.YspProvider
 import fi.iki.elonen.NanoHTTPD
 import java.io.ByteArrayInputStream
+import org.json.JSONObject
 
 /**
  * 内置清流 HTTP 服务（路线 B 第一层）
@@ -82,7 +84,7 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
                 session.method == Method.OPTIONS -> {
                     val res = newFixedLengthResponse(Response.Status.NO_CONTENT, MIME_PLAINTEXT, "")
                     res.addHeader("Access-Control-Allow-Origin", "*")
-                    res.addHeader("Access-Control-Allow-Methods", "GET, OPTIONS")
+                    res.addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
                     res.addHeader("Access-Control-Allow-Headers", "*")
                     res
                 }
@@ -126,6 +128,22 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
                     res.addHeader("Cache-Control", "no-store")
                     res.addHeader("Access-Control-Allow-Origin", "*")
                     res
+                }
+
+                uri == "/credential" -> credentialPage()
+
+                uri == "/api/credential" -> handleCredentialRoot(params, session)
+
+                uri == "/api/credential/fhx" -> handleCredentialPost(session) { body ->
+                    CredentialService.updateFhxJson(body)
+                }
+
+                uri == "/api/credential/cbn/sms/send" -> handleCredentialPost(session) { body ->
+                    CredentialService.sendCbnVerifyCodeJson(body)
+                }
+
+                uri == "/api/credential/cbn/sms/login" -> handleCredentialPost(session) { body ->
+                    CredentialService.loginCbnBySmsJson(body)
                 }
 
                 uri.startsWith("/api/") -> handleApi(uri, params, session, base)
@@ -260,6 +278,45 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
             "application/json; charset=utf-8",
             body,
         )
+        res.addHeader("Access-Control-Allow-Origin", "*")
+        return res
+    }
+
+    private fun credentialPage(): Response {
+        val res = newFixedLengthResponse(Response.Status.OK, "text/html; charset=utf-8", CredentialPage.html)
+        res.addHeader("Cache-Control", "no-store")
+        return res
+    }
+
+    private fun handleCredentialRoot(params: Map<String, String>, session: IHTTPSession): Response {
+        if (session.method != Method.GET) throw ApiError(405, "method not allowed")
+        val accept = session.headers["accept"].orEmpty()
+        if (accept.contains("text/html", ignoreCase = true)) return credentialPage()
+        val refresh = params["refresh"] == "1" || params["refresh"].equals("true", ignoreCase = true)
+        return jsonResponse(CredentialService.getCredentialsJson(refresh))
+    }
+
+    private fun handleCredentialPost(session: IHTTPSession, handler: (JSONObject) -> String): Response {
+        if (session.method != Method.POST) throw ApiError(405, "method not allowed")
+        val files = HashMap<String, String>()
+        try {
+            session.parseBody(files)
+        } catch (e: Exception) {
+            throw ApiError(400, "request body must be a JSON object")
+        }
+        val raw = files["postData"].orEmpty().trim()
+        if (raw.isEmpty()) throw ApiError(400, "request body must be a JSON object")
+        val body = try {
+            JSONObject(raw)
+        } catch (e: Exception) {
+            throw ApiError(400, "request body must be a JSON object")
+        }
+        return jsonResponse(handler(body))
+    }
+
+    private fun jsonResponse(body: String): Response {
+        val res = newFixedLengthResponse(Response.Status.OK, "application/json; charset=utf-8", body)
+        res.addHeader("Cache-Control", "no-store")
         res.addHeader("Access-Control-Allow-Origin", "*")
         return res
     }
