@@ -179,10 +179,20 @@ class MainActivity : AppCompatActivity() {
                     if (touchMoved && abs(dx) > dp(60) && abs(dx) > abs(dy) * 1.3f) {
                         changeSource(if (dx < 0) 1 else -1)
                     } else if (!touchMoved && downInMenuZone) {
-                        toggleSystemMenu()
+                        // 左侧频道菜单打开时，点右侧区域只关闭左侧菜单，再次点击才打开右侧菜单
+                        if (overlayVisibleAtDown) {
+                            hideOverlay()
+                        } else {
+                            toggleSystemMenu()
+                        }
                         return true
                     } else if (!touchMoved && !downInOverlay) {
-                        toggleMenu()
+                        // 右侧系统菜单打开时，点左侧区域只关闭右侧菜单，再次点击才打开左侧菜单
+                        if (systemMenu.visibility == View.VISIBLE) {
+                            hideSystemMenu()
+                        } else {
+                            toggleMenu()
+                        }
                     }
                 }
             }
