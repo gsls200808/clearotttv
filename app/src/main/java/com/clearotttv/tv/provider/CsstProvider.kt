@@ -39,6 +39,7 @@ class CsstProvider : TvProvider {
 
         private const val SEGMENT_TTL_MS = 120000L
         private const val MAX_SEGMENT_CACHE = 60
+        private val REDIRECT_STATUS = setOf(301, 302, 303, 307, 308)
         private val URI_ATTR_RE = Regex("URI=\"([^\"]+)\"")
         private val DIGITS_RE = Regex("^\\d+$")
 
@@ -202,13 +203,47 @@ class CsstProvider : TvProvider {
             return false
         }
 
+        /**
+         * 手动跟随重定向：geHuaLive 会从 https 跳到 http（端口 8088），
+         * HttpURLConnection 不会自动跟随跨协议跳转，导致央视等 geHuaLive 频道无法播放。
+         */
+        private fun csstHttpRequest(
+            url: String,
+            headers: Map<String, String>,
+            timeoutMs: Int = 15000,
+            redirects: Int = 4,
+            insecureTls: Boolean = false,
+        ): HttpUtil.Response {
+            var currentUrl = url
+            var remaining = redirects
+            while (true) {
+                val res = HttpUtil.request(
+                    currentUrl, "GET", headers, null, timeoutMs,
+                    followRedirects = false, insecureTls = insecureTls,
+                )
+                if (res.status in REDIRECT_STATUS && remaining > 0) {
+                    val location = res.header("Location")
+                    if (!location.isNullOrBlank()) {
+                        currentUrl = try {
+                            URL(URL(currentUrl), location).toString()
+                        } catch (e: Exception) {
+                            throw RuntimeException("chinaaudiovisual invalid redirect")
+                        }
+                        remaining--
+                        continue
+                    }
+                }
+                return res.copy(finalUrl = currentUrl)
+            }
+        }
+
         // App 内置 Aliplayer 不校验证书有效期；部分云南上游证书已过期但仍可播放。
         private fun requestTvUpstream(url: String, headers: Map<String, String>): HttpUtil.Response {
             return try {
-                HttpUtil.get(url, headers, 15000)
+                csstHttpRequest(url, headers)
             } catch (e: Exception) {
                 if (!isCertDateError(e)) throw e
-                HttpUtil.get(url, headers, 15000, insecureTls = true)
+                csstHttpRequest(url, headers, insecureTls = true)
             }
         }
 
@@ -326,7 +361,7 @@ class CsstProvider : TvProvider {
             }
         }
 
-        val res = if (mode == "tv") requestTvUpstream(rawUrl, headers) else HttpUtil.get(rawUrl, headers, 15000)
+        val res = if (mode == "tv") requestTvUpstream(rawUrl, headers) else csstHttpRequest(rawUrl, headers)
         if (res.status !in 200..299) throw RuntimeException("chinaaudiovisual playlist ${res.status}")
         val text = res.text()
         if (!text.trimStart().startsWith("#EXTM3U")) throw RuntimeException("chinaaudiovisual playlist invalid")
@@ -351,7 +386,7 @@ class CsstProvider : TvProvider {
                 continue
             }
             try {
-                val res = HttpUtil.get(playUrl, emptyMap(), 15000)
+                val res = csstHttpRequest(playUrl, emptyMap())
                 if (res.status !in 200..299) {
                     lastError = "radio playlist ${res.status}"
                     continue
@@ -395,7 +430,7 @@ class CsstProvider : TvProvider {
         segmentCache[decoded]?.let { if (it.exp > now) return sliceCached(it, range) }
 
         val headers = segmentHeaders(mode)
-        val res = if (mode == "tv") requestTvUpstream(decoded, headers) else HttpUtil.get(decoded, headers, 15000)
+        val res = if (mode == "tv") requestTvUpstream(decoded, headers) else csstHttpRequest(decoded, headers)
         if (res.status !in 200..299) throw RuntimeException("chinaaudiovisual segment ${res.status}")
 
         val rawContentType = res.header("Content-Type").orEmpty()

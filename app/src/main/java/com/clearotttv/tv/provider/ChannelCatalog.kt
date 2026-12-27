@@ -138,6 +138,25 @@ object ChannelCatalog {
         "migu:体育休闲频道" to "江苏体育休闲",
         "migu:公共新闻频道" to "江苏公共新闻",
         "migu:优漫卡通频道" to "优漫卡通",
+        "csst:江苏新闻频道" to "江苏公共新闻",
+        "csst:江苏优漫卡通频道" to "优漫卡通",
+        "csst:江西经济·生活频道" to "江西经济生活",
+        "csst:江西公共·农业频道" to "江西公共农业",
+        "csst:吉林延边卫视" to "延边卫视",
+        "csst:内蒙古蒙古语卫视" to "内蒙古蒙语卫视",
+        "csst:湖北黄石新闻综合" to "黄石新闻综合",
+        "csst:湖北随州综合" to "随州综合",
+        "csst:湖北随州农村" to "随州农村",
+        "csst:湖北襄阳经济生活" to "襄阳经济生活",
+        "csst:湖南长沙新闻综合" to "长沙新闻",
+        "csst:湖南长沙政法" to "长沙政法",
+        "csst:楚天交通" to "楚天交通广播",
+        "csst:江西新闻广播" to "江西综合新闻广播",
+        "csst:广西人民广播电台综合广播" to "广西人民广播",
+        "csst:内蒙古交通之声广播" to "内蒙古交通广播",
+        "csst:辽宁综合广播" to "辽宁之声",
+        "csst:金鹰卡通卫视" to "金鹰卡通",
+        "csst:山东教育卫视" to "山东教育",
         "migu:海南广播电视总台新闻频道" to "海南新闻",
         "migu:海南广播电视总台自贸频道" to "海南自贸",
         "migu:海南广播电视总台社会与法频道" to "海南社会与法",
@@ -416,10 +435,9 @@ object ChannelCatalog {
         if (PAID_KEYWORDS.any { name.contains(it) }) return GROUP_PAID
         if (name.startsWith("CCTV") || name.startsWith("CGTN")) return GROUP_CCTV
         if (name.contains("卫视")) return GROUP_WS
-        val region = ch.region
-        if (region != null && region in PROVINCES) return region
+        val region = ch.region?.takeIf { it in PROVINCES }
         if (ch.module == "cbn" || name.startsWith("中国教育电视台")) return GROUP_PUBLIC
-        if (EDU_KEYWORDS.any { name.contains(it) }) provinceOf(ch.module, name)?.let { return it }
+        if (EDU_KEYWORDS.any { name.contains(it) }) (region ?: provinceOf(ch.module, name))?.let { return it }
         if (ch.module == "xuexi") return GROUP_OTHER
         if (KID_KEYWORDS.any { name.contains(it) }) return GROUP_KID
         if (DRAMA_KEYWORDS.any { name.contains(it) }) return GROUP_DRAMA
@@ -428,6 +446,7 @@ object ChannelCatalog {
         if (ch.module == "ady" && (raw.contains("慢直播") || raw.contains("红绿灯") || raw.contains("FM") ||
                 raw.contains("之声") || raw.contains("广播间") || raw.contains("可视化广播") ||
                 raw.contains("电台直播"))) return GROUP_OTHER
+        if (region != null) return region
         provinceOf(ch.module, name)?.let { return it }
         return GROUP_OTHER
     }
