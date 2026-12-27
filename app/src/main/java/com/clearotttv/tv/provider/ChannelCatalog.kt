@@ -36,6 +36,7 @@ object ChannelCatalog {
 
     private const val GROUP_CCTV = "央视"
     private const val GROUP_WS = "卫视"
+    private const val GROUP_WS_4K = "卫视4K"
     private const val GROUP_PUBLIC = "全国公共"
     private const val GROUP_PAID = "数字付费"
     private const val GROUP_MOVIE = "电影"
@@ -50,11 +51,11 @@ object ChannelCatalog {
         "湖南", "广东", "广西", "海南", "四川", "贵州", "云南", "西藏", "陕西",
         "甘肃", "青海", "宁夏", "新疆", "香港", "台湾", "澳门",
     )
-    private val TV_GROUP_ORDER = listOf(GROUP_CCTV, GROUP_WS, GROUP_PUBLIC, GROUP_PAID) +
+    private val TV_GROUP_ORDER = listOf(GROUP_CCTV, GROUP_WS, GROUP_WS_4K, GROUP_PUBLIC, GROUP_PAID) +
         PROVINCES + listOf(GROUP_MOVIE, GROUP_DRAMA, GROUP_KID, GROUP_OTHER)
     private val RADIO_GROUP_ORDER = listOf(GROUP_NATIONAL) +
         PROVINCES + listOf(GROUP_OTHER)
-    private val GROUP_ORDER = listOf(GROUP_CCTV, GROUP_WS, GROUP_PUBLIC, GROUP_PAID, GROUP_NATIONAL) +
+    private val GROUP_ORDER = listOf(GROUP_CCTV, GROUP_WS, GROUP_WS_4K, GROUP_PUBLIC, GROUP_PAID, GROUP_NATIONAL) +
         PROVINCES + listOf(GROUP_MOVIE, GROUP_DRAMA, GROUP_KID, GROUP_OTHER)
 
     private val MODULE_PRIORITY = listOf(
@@ -121,6 +122,16 @@ object ChannelCatalog {
         "南方卫视", "旅游卫视",
     )
     private val SATELLITE_RANK = SATELLITE_ORDER.withIndex().associate { it.value to it.index }
+
+    private fun isWs4k(name: String): Boolean =
+        name.contains("卫视") && (name.contains("4K", ignoreCase = true) ||
+            name.contains("超高清") || name.contains("超清"))
+
+    private fun ws4kBaseName(name: String): String =
+        name.replace(" ", "")
+            .replace("超高清", "")
+            .replace("超清", "")
+            .replace("4K", "", ignoreCase = true)
 
     private val RENAME = mapOf(
         "福建东南卫视" to "东南卫视",
@@ -413,9 +424,9 @@ object ChannelCatalog {
         }
         return when {
             name.contains("卫视") -> {
-                val epg = when (name) {
-                    "大湾区卫视(海外版)" -> "大湾区卫视"
-                    "深圳卫视 4K" -> "深圳卫视"
+                val epg = when {
+                    name == "大湾区卫视(海外版)" -> "大湾区卫视"
+                    isWs4k(name) -> ws4kBaseName(name)
                     else -> name
                 }
                 name to epg
@@ -434,7 +445,7 @@ object ChannelCatalog {
     private fun groupOf(ch: TvChannel, name: String): String {
         if (PAID_KEYWORDS.any { name.contains(it) }) return GROUP_PAID
         if (name.startsWith("CCTV") || name.startsWith("CGTN")) return GROUP_CCTV
-        if (name.contains("卫视")) return GROUP_WS
+        if (name.contains("卫视")) return if (isWs4k(name)) GROUP_WS_4K else GROUP_WS
         val region = ch.region?.takeIf { it in PROVINCES }
         if (ch.module == "cbn" || name.startsWith("中国教育电视台")) return GROUP_PUBLIC
         if (EDU_KEYWORDS.any { name.contains(it) }) (region ?: provinceOf(ch.module, name))?.let { return it }
@@ -533,6 +544,11 @@ object ChannelCatalog {
         GROUP_WS -> list.sortedWith(
             withQualityOrder(
                 compareBy<Entry> { SATELLITE_RANK[it.name] ?: 999 }.thenBy { it.name }
+            )
+        )
+        GROUP_WS_4K -> list.sortedWith(
+            withQualityOrder(
+                compareBy<Entry> { SATELLITE_RANK[ws4kBaseName(it.name)] ?: 999 }.thenBy { it.name }
             )
         )
         GROUP_PUBLIC -> list.sortedWith(
