@@ -7,10 +7,13 @@ import java.net.Socket
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.security.cert.X509Certificate
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.TrustManager
+import javax.net.ssl.X509TrustManager
 
 /**
  * 轻量 HTTP + 编解码工具，替代 OkHttp，兼容 Android 4.3(API 18)+。
@@ -38,6 +41,16 @@ object HttpUtil {
 
     /** 仅中国广电域名使用：内置 CFCA 证书链，兼容老电视缺失根证书 */
     internal val cbnTlsFactory: SSLSocketFactory by lazy { wrapFactory(CbnTrust.socketFactory) }
+
+    /** 仅上游证书已过期等兼容场景使用：不校验服务端证书（对应 NestJS insecureTls） */
+    private val insecureTlsFactory: SSLSocketFactory by lazy {
+        val trustAll = arrayOf<TrustManager>(object : X509TrustManager {
+            override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+            override fun checkClientTrusted(chain: Array<X509Certificate>?, authType: String?) {}
+            override fun checkServerTrusted(chain: Array<X509Certificate>?, authType: String?) {}
+        })
+        wrapFactory(SSLContext.getInstance("TLS").apply { init(null, trustAll, null) }.socketFactory)
+    }
 
     private fun wrapFactory(base: SSLSocketFactory): SSLSocketFactory = object : SSLSocketFactory() {
         private fun prepare(s: SSLSocket, host: String?): Socket {
@@ -97,13 +110,14 @@ object HttpUtil {
         body: ByteArray? = null,
         timeoutMs: Int = 12000,
         followRedirects: Boolean = true,
+        insecureTls: Boolean = false,
     ): Response {
         var conn: HttpURLConnection? = null
         try {
             val target = URL(url)
             conn = target.openConnection() as HttpURLConnection
             if (conn is HttpsURLConnection) {
-                conn.sslSocketFactory = factoryFor(target.host)
+                conn.sslSocketFactory = if (insecureTls) insecureTlsFactory else factoryFor(target.host)
             }
             conn.connectTimeout = timeoutMs
             conn.readTimeout = timeoutMs
@@ -136,8 +150,12 @@ object HttpUtil {
         }
     }
 
-    fun get(url: String, headers: Map<String, String> = emptyMap(), timeoutMs: Int = 12000): Response =
-        request(url, "GET", headers, null, timeoutMs, true)
+    fun get(
+        url: String,
+        headers: Map<String, String> = emptyMap(),
+        timeoutMs: Int = 12000,
+        insecureTls: Boolean = false,
+    ): Response = request(url, "GET", headers, null, timeoutMs, true, insecureTls)
 
     fun postJson(url: String, json: String, headers: Map<String, String> = emptyMap(), timeoutMs: Int = 12000): Response =
         request(

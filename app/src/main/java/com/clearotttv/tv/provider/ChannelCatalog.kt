@@ -58,7 +58,7 @@ object ChannelCatalog {
         PROVINCES + listOf(GROUP_MOVIE, GROUP_DRAMA, GROUP_KID, GROUP_OTHER)
 
     private val MODULE_PRIORITY = listOf(
-        "cctv", "cbn", "migu", "ysp", "xuexi", "gdtv", "jstv", "cztv", "jxntv", "fjtv",
+        "cctv", "cbn", "csst", "migu", "ysp", "xuexi", "gdtv", "jstv", "cztv", "jxntv", "fjtv",
         "sztv", "kankan", "hn", "fhx", "xhnc", "hndj", "qtv", "tianjin", "liaoning", "dalian", "ady",
     )
 
@@ -66,6 +66,7 @@ object ChannelCatalog {
     private val MODULE_QUALITY = mapOf(
         "ysp" to Quality(1920, 1080, 3300),
         "cbn" to Quality(1920, 1080, 2300),
+        "csst" to Quality(1280, 720, 1600),
         "jstv" to Quality(1920, 1080, 2500),
         "kankan" to Quality(1920, 1080, 2300),
         "sztv" to Quality(1920, 1080, 2250),
@@ -263,6 +264,7 @@ object ChannelCatalog {
         val all = ArrayList<TvChannel>()
         all.addAll(CctvProvider.CHANNELS)
         all.addAll(CbnProvider.CHANNELS)
+        all.addAll(CsstProvider.CHANNELS)
         all.addAll(MiguProvider.CHANNELS)
         all.addAll(YspProvider.CHANNELS)
         all.addAll(XuexiProvider.CHANNELS)
@@ -296,25 +298,28 @@ object ChannelCatalog {
     }
 
     /** 学习强国除卫视/CETV/山东教育外的条目为广播，广电云中名称含广播/电台/之声/FM 的为广播 */
-    private fun isRadioChannel(ch: TvChannel, name: String): Boolean = when (ch.module) {
-        "xuexi" -> !(name.contains("卫视") || name == "山东教育" ||
-            name.startsWith("CETV") || name.startsWith("中国教育电视台"))
-        "ady" -> {
-            val raw = ch.name
-            val tvStation = raw.contains("广播电视台") || raw.contains("广播电视总台")
-            !tvStation && (
-                raw.contains("广播") || raw.contains("电台") ||
-                    raw.contains("之声") || raw.contains("FM", ignoreCase = true)
-                )
+    private fun isRadioChannel(ch: TvChannel, name: String): Boolean {
+        ch.kind?.let { return it == ChannelKind.RADIO }
+        return when (ch.module) {
+            "xuexi" -> !(name.contains("卫视") || name == "山东教育" ||
+                name.startsWith("CETV") || name.startsWith("中国教育电视台"))
+            "ady" -> {
+                val raw = ch.name
+                val tvStation = raw.contains("广播电视台") || raw.contains("广播电视总台")
+                !tvStation && (
+                    raw.contains("广播") || raw.contains("电台") ||
+                        raw.contains("之声") || raw.contains("FM", ignoreCase = true)
+                    )
+            }
+            else -> false
         }
-        else -> false
     }
 
     private val NATIONAL_RADIO_NAMES = setOf(
         "中国之声", "经济之声", "音乐之声", "经典音乐广播", "台海之声", "神州之声",
         "大湾区之声", "香港之声", "民族之声", "文艺之声", "藏语广播", "维语广播",
         "中国交通广播", "中国乡村之声", "哈语广播", "环球资讯广播珠江地区", "南海之声",
-        "国际流行音乐广播", "环球资讯广播", "HIT FM",
+        "国际流行音乐广播", "环球资讯广播", "HIT FM", "老年之声", "英语资讯广播",
     )
 
     private val RADIO_GROUP_OVERRIDES = mapOf(
@@ -326,6 +331,8 @@ object ChannelCatalog {
     private fun radioGroupOf(ch: TvChannel, name: String): String {
         if (name in NATIONAL_RADIO_NAMES) return GROUP_NATIONAL
         RADIO_GROUP_OVERRIDES[name]?.let { return it }
+        val region = ch.region
+        if (region != null && region in PROVINCES) return region
         return provinceOf(ch.module, name) ?: GROUP_OTHER
     }
 
@@ -409,6 +416,8 @@ object ChannelCatalog {
         if (PAID_KEYWORDS.any { name.contains(it) }) return GROUP_PAID
         if (name.startsWith("CCTV") || name.startsWith("CGTN")) return GROUP_CCTV
         if (name.contains("卫视")) return GROUP_WS
+        val region = ch.region
+        if (region != null && region in PROVINCES) return region
         if (ch.module == "cbn" || name.startsWith("中国教育电视台")) return GROUP_PUBLIC
         if (EDU_KEYWORDS.any { name.contains(it) }) provinceOf(ch.module, name)?.let { return it }
         if (ch.module == "xuexi") return GROUP_OTHER

@@ -1,7 +1,14 @@
 package com.clearotttv.tv.provider
 
-/** 频道条目：module 对应路由 /api/<module>/video，group 用于 m3u 分组 */
-data class TvChannel(val module: String, val vodId: String, val name: String, val group: String)
+/** 频道条目：module 对应路由 /api/<module>/video，group 为来源名，kind/region 可显式指定电视广播与省份 */
+data class TvChannel(
+    val module: String,
+    val vodId: String,
+    val name: String,
+    val group: String,
+    val kind: ChannelKind? = null,
+    val region: String? = null,
+)
 
 /** 统一业务错误，status 为返回给播放器的 HTTP 状态码 */
 class ApiError(val status: Int, message: String) : RuntimeException(message)

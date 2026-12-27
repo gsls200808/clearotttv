@@ -7,6 +7,7 @@ import com.clearotttv.tv.provider.CctvProvider
 import com.clearotttv.tv.provider.Diagnostics
 import com.clearotttv.tv.provider.ChannelCatalog
 import com.clearotttv.tv.provider.CredentialService
+import com.clearotttv.tv.provider.CsstProvider
 import com.clearotttv.tv.provider.CztvProvider
 import com.clearotttv.tv.provider.DalianProvider
 import com.clearotttv.tv.provider.FhxProvider
@@ -63,6 +64,7 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
             MiguProvider(),
             CctvProvider(),
             CbnProvider(),
+            CsstProvider(),
             GdtvProvider(),
             YspProvider(),
             AdyProvider(),
