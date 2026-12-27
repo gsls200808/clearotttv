@@ -203,6 +203,7 @@ object ChannelCatalog {
         "sztv:深圳都市频道" to "深圳都市",
         "sztv:深圳电视剧频道" to "深圳电视剧",
         "sztv:深圳少儿频道" to "深圳少儿",
+        "kankan:东方卫视" to "东方卫视 4K",
         "kankan:新闻综合" to "上海新闻综合",
         "kankan:都市频道" to "上海都市",
         "kankan:魔都眼" to "上海魔都眼",
@@ -216,6 +217,7 @@ object ChannelCatalog {
         "hndj:河南乡村频道" to "河南乡村",
         "hndj:河南武术世界" to "武术世界",
         "hn:湖南卫视频道" to "湖南卫视",
+        "tianjin:天津卫视" to "天津卫视 4K",
     )
     private val KEEP_SUFFIX = setOf("梨园频道", "书画频道", "戏曲频道")
 
