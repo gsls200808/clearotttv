@@ -18,7 +18,7 @@ data class CbnCredentials(
 }
 
 /**
- * 局域网凭据配置（凤凰秀账号密码、中国广电短信登录 token）的本地持久化。
+ * 局域网凭据配置（凤凰秀账号密码、中国广电与北京时间短信登录 token）的本地持久化。
  * 进程内缓存 + SharedPreferences，凭据变化时递增 [version]，频道目录据此重建缓存。
  */
 object CredentialStore {
@@ -28,13 +28,33 @@ object CredentialStore {
     private const val KEY_CBN_PHONE = "CBN_PHONE"
     private const val KEY_CBN_UID = "CBN_UID"
     private const val KEY_CBN_TOKEN = "CBN_TOKEN"
+    private const val KEY_BTIME_PHONE = "BTIME_PHONE"
+    private const val KEY_BTIME_UID = "BTIME_UID"
+    private const val KEY_BTIME_REAL_UID = "BTIME_REAL_UID"
+    private const val KEY_BTIME_SID = "BTIME_SID"
+    private const val KEY_BTIME_TOKEN = "BTIME_TOKEN"
+
+    /** 北京时间短信登录凭据：uid/sid/token 用于播放接口鉴权 */
+    data class BtimeCredentials(
+        val uid: String = "",
+        val realUid: String = "",
+        val sid: String = "",
+        val token: String = ""
+    ) {
+        val configured: Boolean get() = uid.isNotEmpty() && sid.isNotEmpty() && token.isNotEmpty()
+    }
 
     private data class State(
         val fhxUser: String = "",
         val fhxPassword: String = "",
         val cbnPhone: String = "",
         val cbnUid: String = "",
-        val cbnToken: String = ""
+        val cbnToken: String = "",
+        val btimePhone: String = "",
+        val btimeUid: String = "",
+        val btimeRealUid: String = "",
+        val btimeSid: String = "",
+        val btimeToken: String = ""
     )
 
     @Volatile
@@ -56,7 +76,12 @@ object CredentialStore {
             fhxPassword = p.getString(KEY_FHX_PASSWORD, "").orEmpty(),
             cbnPhone = p.getString(KEY_CBN_PHONE, "").orEmpty(),
             cbnUid = p.getString(KEY_CBN_UID, "").orEmpty(),
-            cbnToken = p.getString(KEY_CBN_TOKEN, "").orEmpty()
+            cbnToken = p.getString(KEY_CBN_TOKEN, "").orEmpty(),
+            btimePhone = p.getString(KEY_BTIME_PHONE, "").orEmpty(),
+            btimeUid = p.getString(KEY_BTIME_UID, "").orEmpty(),
+            btimeRealUid = p.getString(KEY_BTIME_REAL_UID, "").orEmpty(),
+            btimeSid = p.getString(KEY_BTIME_SID, "").orEmpty(),
+            btimeToken = p.getString(KEY_BTIME_TOKEN, "").orEmpty()
         )
         prefs = p
         // 初始化加载可能改变已缓存频道目录（若在此前已访问），强制重建一次
@@ -74,6 +99,13 @@ object CredentialStore {
     }
 
     fun cbnPhone(): String = state.cbnPhone
+
+    fun btimeCredentials(): BtimeCredentials {
+        val s = state
+        return BtimeCredentials(s.btimeUid, s.btimeRealUid, s.btimeSid, s.btimeToken)
+    }
+
+    fun btimePhone(): String = state.btimePhone
 
     @Synchronized
     fun saveFhx(user: String?, password: String?) {
@@ -101,6 +133,28 @@ object CredentialStore {
             ?.putString(KEY_CBN_PHONE, next.cbnPhone)
             ?.putString(KEY_CBN_UID, next.cbnUid)
             ?.putString(KEY_CBN_TOKEN, next.cbnToken)
+            ?.apply()
+        version++
+    }
+
+    @Synchronized
+    fun saveBtime(phone: String, uid: String, realUid: String, sid: String, token: String) {
+        val s = state
+        val next = s.copy(
+            btimePhone = phone,
+            btimeUid = uid,
+            btimeRealUid = realUid,
+            btimeSid = sid,
+            btimeToken = token
+        )
+        if (next == s) return
+        state = next
+        prefs?.edit()
+            ?.putString(KEY_BTIME_PHONE, next.btimePhone)
+            ?.putString(KEY_BTIME_UID, next.btimeUid)
+            ?.putString(KEY_BTIME_REAL_UID, next.btimeRealUid)
+            ?.putString(KEY_BTIME_SID, next.btimeSid)
+            ?.putString(KEY_BTIME_TOKEN, next.btimeToken)
             ?.apply()
         version++
     }

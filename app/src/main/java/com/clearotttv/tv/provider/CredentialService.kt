@@ -12,6 +12,7 @@ import java.util.concurrent.ConcurrentHashMap
  * 局域网凭据管理后端，对应 NestJS src/credential/credential.service.ts。
  * 凤凰秀：账号/密码换取 FHD 播放 token（访问票据由客户端自动生成）。
  * 中国广电：短信验证码登录保存 uId/token，解锁完整频道并用于播放鉴权。
+ * 北京时间：短信验证码登录保存 uid/sid/token，解锁北京卫视与 BRTV 频道。
  */
 object CredentialService {
     private const val VALIDITY_CACHE_TTL_MS = 30_000L
@@ -78,6 +79,20 @@ object CredentialService {
                 FieldDef("uid", "CBN_UID", "用户 ID (uId)", true, false),
                 FieldDef("token", "CBN_TOKEN", "登录 Token", true, true)
             )
+        ),
+        ProviderDef(
+            id = "btime",
+            name = "北京时间",
+            description = "验证码模式：短信验证码登录后保存 uid/sid/token，用于电视台直播播放鉴权；未配置或无效时不展示北京时间频道，有效后解锁北京卫视、BRTV 等频道",
+            degradeType = "channels",
+            whenMissing = "0 个频道（需登录）",
+            whenConfigured = "${BtimeProvider.CHANNEL_SOURCE.size} 个频道（北京卫视 / BRTV）",
+            fields = listOf(
+                FieldDef("phone", "BTIME_PHONE", "手机号", false, true, "短信登录成功后自动保存，仅用于展示当前登录手机号"),
+                FieldDef("uid", "BTIME_UID", "用户 ID (uid)", true, false),
+                FieldDef("sid", "BTIME_SID", "会话 ID (sid)", true, false),
+                FieldDef("token", "BTIME_TOKEN", "登录 Token", true, true)
+            )
         )
     )
 
@@ -128,6 +143,37 @@ object CredentialService {
         CredentialStore.saveCbn(phone, result.uid, result.token)
         validityCache.remove("cbn")
         return credentialsJson(false, listOf("CBN_UID", "CBN_TOKEN", "CBN_PHONE"))
+    }
+
+    fun sendBtimeVerifyCodeJson(body: JSONObject): String {
+        val phone = readPhone(body)
+        val message = try {
+            BtimeLoginClient.sendVerifyCode(phone)
+        } catch (e: BtimeLoginClient.BtimeLoginError) {
+            throw ApiError(400, e.message ?: "验证码发送失败")
+        } catch (e: Exception) {
+            throw ApiError(502, e.message ?: "验证码发送失败")
+        }
+        return JSONObject().put("message", message).toString()
+    }
+
+    fun loginBtimeBySmsJson(body: JSONObject): String {
+        val phone = readPhone(body)
+        val code = toEnvValue(body.opt("code"), "btime.code").replace(Regex("\\s+"), "")
+        if (!Regex("^\\d{4,8}$").matches(code)) throw ApiError(400, "请输入短信验证码")
+        val result = try {
+            BtimeLoginClient.loginBySms(phone, code)
+        } catch (e: BtimeLoginClient.BtimeLoginError) {
+            throw ApiError(400, e.message ?: "北京时间登录失败")
+        } catch (e: Exception) {
+            throw ApiError(502, e.message ?: "北京时间登录失败")
+        }
+        CredentialStore.saveBtime(phone, result.uid, result.realUid, result.sid, result.token)
+        validityCache.remove("btime")
+        return credentialsJson(
+            false,
+            listOf("BTIME_UID", "BTIME_REAL_UID", "BTIME_SID", "BTIME_TOKEN", "BTIME_PHONE"),
+        )
     }
 
     private fun readPhone(body: JSONObject): String {
@@ -205,14 +251,18 @@ object CredentialService {
         "CBN_PHONE" -> CredentialStore.cbnPhone()
         "CBN_UID" -> CredentialStore.cbnCredentials().uid
         "CBN_TOKEN" -> CredentialStore.cbnCredentials().token
+        "BTIME_PHONE" -> CredentialStore.btimePhone()
+        "BTIME_UID" -> CredentialStore.btimeCredentials().uid
+        "BTIME_SID" -> CredentialStore.btimeCredentials().sid
+        "BTIME_TOKEN" -> CredentialStore.btimeCredentials().token
         else -> ""
     }.trim()
 
     private fun resolveValidity(provider: ProviderDef, refresh: Boolean): Validity {
-        val configured = if (provider.id == "fhx") {
-            CredentialStore.fhxCredentials().configured
-        } else {
-            CredentialStore.cbnCredentials().configured
+        val configured = when (provider.id) {
+            "fhx" -> CredentialStore.fhxCredentials().configured
+            "btime" -> CredentialStore.btimeCredentials().configured
+            else -> CredentialStore.cbnCredentials().configured
         }
         if (!configured) {
             return Validity(false, "未配置凭据，当前处于降级状态", "", null)
@@ -229,6 +279,7 @@ object CredentialService {
                 val login = FhxAuth.login(creds.user, creds.password)
                 VerifyResult(login.token.isNotEmpty(), login.message, login.token)
             }
+            "btime" -> verifyBtimeToken(CredentialStore.btimeCredentials(), CredentialStore.btimePhone())
             else -> {
                 val creds = CredentialStore.cbnCredentials()
                 verifyCbnToken(creds.uid, creds.token)
@@ -251,9 +302,29 @@ object CredentialService {
             val creds = CredentialStore.fhxCredentials()
             HttpUtil.sha256Hex("${creds.user}\n${creds.password}")
         }
+        "btime" -> {
+            val creds = CredentialStore.btimeCredentials()
+            HttpUtil.sha256Hex("${creds.uid}\n${creds.realUid}\n${creds.sid}\n${creds.token}")
+        }
         else -> {
             val creds = CredentialStore.cbnCredentials()
             HttpUtil.sha256Hex("${creds.uid}\n${creds.token}")
+        }
+    }
+
+    /** 与 NestJS verifyBtimeToken 一致：调用用户信息接口校验 uid/sid/token 是否有效 */
+    private fun verifyBtimeToken(
+        creds: CredentialStore.BtimeCredentials,
+        phone: String,
+    ): VerifyResult {
+        return try {
+            val result = BtimeLoginClient.getUserInfo(creds, phone)
+            VerifyResult(true, result.message.ifEmpty { "用户信息接口校验通过，凭据有效" })
+        } catch (e: BtimeLoginClient.BtimeLoginError) {
+            val suffix = if (e.errno.isEmpty()) "" else "（errno ${e.errno}）"
+            VerifyResult(false, (e.message ?: "北京时间凭据校验失败") + suffix)
+        } catch (e: Exception) {
+            VerifyResult(false, e.message ?: "北京时间凭据校验请求失败")
         }
     }
 

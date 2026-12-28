@@ -2,6 +2,7 @@ package com.clearotttv.tv.api
 
 import com.clearotttv.tv.provider.AdyProvider
 import com.clearotttv.tv.provider.ApiError
+import com.clearotttv.tv.provider.BtimeProvider
 import com.clearotttv.tv.provider.CbnProvider
 import com.clearotttv.tv.provider.CctvProvider
 import com.clearotttv.tv.provider.Diagnostics
@@ -65,6 +66,7 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
             CctvProvider(),
             CbnProvider(),
             CsstProvider(),
+            BtimeProvider(),
             GdtvProvider(),
             YspProvider(),
             AdyProvider(),
@@ -146,6 +148,14 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
 
                 uri == "/api/credential/cbn/sms/login" -> handleCredentialPost(session) { body ->
                     CredentialService.loginCbnBySmsJson(body)
+                }
+
+                uri == "/api/credential/btime/sms/send" -> handleCredentialPost(session) { body ->
+                    CredentialService.sendBtimeVerifyCodeJson(body)
+                }
+
+                uri == "/api/credential/btime/sms/login" -> handleCredentialPost(session) { body ->
+                    CredentialService.loginBtimeBySmsJson(body)
                 }
 
                 uri.startsWith("/api/") -> handleApi(uri, params, session, base)

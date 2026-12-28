@@ -59,7 +59,7 @@ object ChannelCatalog {
         PROVINCES + listOf(GROUP_MOVIE, GROUP_DRAMA, GROUP_KID, GROUP_OTHER)
 
     private val MODULE_PRIORITY = listOf(
-        "cctv", "cbn", "csst", "migu", "ysp", "xuexi", "gdtv", "jstv", "cztv", "jxntv", "fjtv",
+        "cctv", "cbn", "csst", "btime", "migu", "ysp", "xuexi", "gdtv", "jstv", "cztv", "jxntv", "fjtv",
         "sztv", "kankan", "hn", "fhx", "xhnc", "hndj", "qtv", "tianjin", "liaoning", "dalian", "ady",
     )
 
@@ -68,6 +68,7 @@ object ChannelCatalog {
         "ysp" to Quality(1920, 1080, 3300),
         "cbn" to Quality(1920, 1080, 2300),
         "csst" to Quality(1280, 720, 1600),
+        "btime" to Quality(1920, 1080, 2300),
         "jstv" to Quality(1920, 1080, 2500),
         "kankan" to Quality(1920, 1080, 2300),
         "sztv" to Quality(1920, 1080, 2250),
@@ -223,6 +224,7 @@ object ChannelCatalog {
 
     private val LOCAL_PROVINCE_MODULES = setOf(
         "gdtv", "jstv", "cztv", "jxntv", "fjtv", "hn", "hndj", "kankan", "fhx", "tianjin", "liaoning",
+        "btime",
     )
     private val LOCAL_CITY_MODULES = setOf("sztv", "qtv", "dalian")
     private val SHOPPING_KEYWORDS = listOf("购物", "好易购", "快乐购")
@@ -297,6 +299,7 @@ object ChannelCatalog {
         all.addAll(CctvProvider.CHANNELS)
         all.addAll(CbnProvider.CHANNELS)
         all.addAll(CsstProvider.CHANNELS)
+        all.addAll(BtimeProvider.CHANNELS)
         all.addAll(MiguProvider.CHANNELS)
         all.addAll(YspProvider.CHANNELS)
         all.addAll(XuexiProvider.CHANNELS)
@@ -477,6 +480,7 @@ object ChannelCatalog {
             "sztv" -> return "广东"
             "xhnc" -> return "湖南"
             "kankan" -> return "上海"
+            "btime" -> return "北京"
             "liaoning", "dalian" -> return "辽宁"
             "fhx" -> return "香港"
         }
