@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentHashMap
  * 凤凰秀：账号/密码换取 FHD 播放 token（访问票据由客户端自动生成）。
  * 中国广电：短信验证码登录保存 uId/token，解锁完整频道并用于播放鉴权。
  * 北京时间：短信验证码登录保存 uid/sid/token，解锁北京卫视与 BRTV 频道。
+ * 天翼超高清：图形验证码 + 短信验证码登录保存 c_t_id 会话凭据，解锁卫视与轮播频道。
  */
 object CredentialService {
     private const val VALIDITY_CACHE_TTL_MS = 30_000L
@@ -92,6 +93,18 @@ object CredentialService {
                 FieldDef("uid", "BTIME_UID", "用户 ID (uid)", true, false),
                 FieldDef("sid", "BTIME_SID", "会话 ID (sid)", true, false),
                 FieldDef("token", "BTIME_TOKEN", "登录 Token", true, true)
+            )
+        ),
+        ProviderDef(
+            id = "tianyi",
+            name = "天翼超高清",
+            description = "验证码模式：图形验证码 + 短信验证码登录后保存 c_t_id 会话凭据，用于频道直播播放鉴权；未配置或无效时不展示天翼超高清频道，有效后解锁卫视、教育等频道",
+            degradeType = "channels",
+            whenMissing = "0 个频道（需登录）",
+            whenConfigured = "${TianyiProvider.CHANNEL_SOURCE.size} 个频道（卫视 / 教育 / 轮播）",
+            fields = listOf(
+                FieldDef("phone", "TIANYI_PHONE", "手机号", false, true, "短信登录成功后自动保存，仅用于展示当前登录手机号"),
+                FieldDef("ctId", "TIANYI_CT_ID", "会话凭据 (c_t_id)", true, true)
             )
         )
     )
@@ -176,6 +189,58 @@ object CredentialService {
         )
     }
 
+    fun getTianyiCaptchaJson(): String {
+        val result = try {
+            TianyiLoginClient.getCaptcha()
+        } catch (e: TianyiLoginClient.TianyiLoginError) {
+            throw ApiError(400, e.message ?: "图形验证码获取失败")
+        } catch (e: Exception) {
+            throw ApiError(502, e.message ?: "图形验证码获取失败")
+        }
+        return JSONObject()
+            .put("captchaId", result.captchaId)
+            .put("salt", result.salt)
+            .put("image", result.image)
+            .toString()
+    }
+
+    fun sendTianyiVerifyCodeJson(body: JSONObject): String {
+        val phone = readPhone(body)
+        val imgcode = toEnvValue(body.opt("imgcode"), "tianyi.imgcode").trim()
+        val salt = toEnvValue(body.opt("salt"), "tianyi.salt").trim()
+        val captchaId = toEnvValue(body.opt("captchaId"), "tianyi.captchaId").trim()
+        if (captchaId.isEmpty() || salt.isEmpty()) throw ApiError(400, "请先获取图形验证码")
+        val message = try {
+            TianyiLoginClient.sendVerifyCode(phone, imgcode, salt, captchaId)
+        } catch (e: TianyiLoginClient.TianyiLoginError) {
+            throw ApiError(400, e.message ?: "验证码发送失败")
+        } catch (e: TianyiBff.TianyiBffError) {
+            throw ApiError(400, e.message ?: "验证码发送失败")
+        } catch (e: Exception) {
+            throw ApiError(502, e.message ?: "验证码发送失败")
+        }
+        return JSONObject().put("message", message).toString()
+    }
+
+    fun loginTianyiBySmsJson(body: JSONObject): String {
+        val phone = readPhone(body)
+        val code = toEnvValue(body.opt("code"), "tianyi.code").replace(Regex("\\s+"), "")
+        if (!Regex("^\\d{4,8}$").matches(code)) throw ApiError(400, "请输入短信验证码")
+        val ctId = toEnvValue(body.opt("ctId"), "tianyi.ctId").trim()
+        val result = try {
+            TianyiLoginClient.loginBySms(phone, code, ctId)
+        } catch (e: TianyiLoginClient.TianyiLoginError) {
+            throw ApiError(400, e.message ?: "天翼超高清登录失败")
+        } catch (e: TianyiBff.TianyiBffError) {
+            throw ApiError(400, e.message ?: "天翼超高清登录失败")
+        } catch (e: Exception) {
+            throw ApiError(502, e.message ?: "天翼超高清登录失败")
+        }
+        CredentialStore.saveTianyi(phone, result.ctId)
+        validityCache.remove("tianyi")
+        return credentialsJson(false, listOf("TIANYI_CT_ID", "TIANYI_PHONE"))
+    }
+
     private fun readPhone(body: JSONObject): String {
         val phone = toEnvValue(body.opt("phone"), "cbn.phone").replace(Regex("\\s+"), "")
         if (!Regex("^1\\d{10}$").matches(phone)) throw ApiError(400, "请输入正确的 11 位手机号")
@@ -255,6 +320,8 @@ object CredentialService {
         "BTIME_UID" -> CredentialStore.btimeCredentials().uid
         "BTIME_SID" -> CredentialStore.btimeCredentials().sid
         "BTIME_TOKEN" -> CredentialStore.btimeCredentials().token
+        "TIANYI_PHONE" -> CredentialStore.tianyiPhone()
+        "TIANYI_CT_ID" -> CredentialStore.tianyiCredentials().ctId
         else -> ""
     }.trim()
 
@@ -262,6 +329,7 @@ object CredentialService {
         val configured = when (provider.id) {
             "fhx" -> CredentialStore.fhxCredentials().configured
             "btime" -> CredentialStore.btimeCredentials().configured
+            "tianyi" -> CredentialStore.tianyiCredentials().configured
             else -> CredentialStore.cbnCredentials().configured
         }
         if (!configured) {
@@ -280,6 +348,7 @@ object CredentialService {
                 VerifyResult(login.token.isNotEmpty(), login.message, login.token)
             }
             "btime" -> verifyBtimeToken(CredentialStore.btimeCredentials(), CredentialStore.btimePhone())
+            "tianyi" -> verifyTianyiToken(CredentialStore.tianyiCredentials())
             else -> {
                 val creds = CredentialStore.cbnCredentials()
                 verifyCbnToken(creds.uid, creds.token)
@@ -306,6 +375,7 @@ object CredentialService {
             val creds = CredentialStore.btimeCredentials()
             HttpUtil.sha256Hex("${creds.uid}\n${creds.realUid}\n${creds.sid}\n${creds.token}")
         }
+        "tianyi" -> HttpUtil.sha256Hex(CredentialStore.tianyiCredentials().ctId)
         else -> {
             val creds = CredentialStore.cbnCredentials()
             HttpUtil.sha256Hex("${creds.uid}\n${creds.token}")
@@ -325,6 +395,22 @@ object CredentialService {
             VerifyResult(false, (e.message ?: "北京时间凭据校验失败") + suffix)
         } catch (e: Exception) {
             VerifyResult(false, e.message ?: "北京时间凭据校验请求失败")
+        }
+    }
+
+    /** 与 NestJS verifyTianyiToken 一致：调用用户信息接口校验 c_t_id 是否有效 */
+    private fun verifyTianyiToken(creds: CredentialStore.TianyiCredentials): VerifyResult {
+        return try {
+            val result = TianyiLoginClient.getUserInfo(creds.ctId, creds.phone)
+            VerifyResult(true, result.message.ifEmpty { "用户信息接口校验通过，凭据有效" })
+        } catch (e: TianyiLoginClient.TianyiLoginError) {
+            val suffix = if (e.code.isEmpty()) "" else "（code ${e.code}）"
+            VerifyResult(false, (e.message ?: "天翼超高清凭据校验失败") + suffix)
+        } catch (e: TianyiBff.TianyiBffError) {
+            val suffix = if (e.code.isEmpty()) "" else "（code ${e.code}）"
+            VerifyResult(false, (e.message ?: "天翼超高清凭据校验失败") + suffix)
+        } catch (e: Exception) {
+            VerifyResult(false, e.message ?: "天翼超高清凭据校验请求失败")
         }
     }
 

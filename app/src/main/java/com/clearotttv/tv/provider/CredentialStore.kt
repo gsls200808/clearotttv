@@ -18,7 +18,7 @@ data class CbnCredentials(
 }
 
 /**
- * 局域网凭据配置（凤凰秀账号密码、中国广电与北京时间短信登录 token）的本地持久化。
+ * 局域网凭据配置（凤凰秀账号密码，中国广电、北京时间、天翼超高清短信登录凭据）的本地持久化。
  * 进程内缓存 + SharedPreferences，凭据变化时递增 [version]，频道目录据此重建缓存。
  */
 object CredentialStore {
@@ -33,6 +33,8 @@ object CredentialStore {
     private const val KEY_BTIME_REAL_UID = "BTIME_REAL_UID"
     private const val KEY_BTIME_SID = "BTIME_SID"
     private const val KEY_BTIME_TOKEN = "BTIME_TOKEN"
+    private const val KEY_TIANYI_PHONE = "TIANYI_PHONE"
+    private const val KEY_TIANYI_CT_ID = "TIANYI_CT_ID"
 
     /** 北京时间短信登录凭据：uid/sid/token 用于播放接口鉴权 */
     data class BtimeCredentials(
@@ -42,6 +44,14 @@ object CredentialStore {
         val token: String = ""
     ) {
         val configured: Boolean get() = uid.isNotEmpty() && sid.isNotEmpty() && token.isNotEmpty()
+    }
+
+    /** 天翼超高清短信登录凭据：c_t_id 会话凭据用于 BFF 播放鉴权 */
+    data class TianyiCredentials(
+        val ctId: String = "",
+        val phone: String = ""
+    ) {
+        val configured: Boolean get() = ctId.isNotEmpty()
     }
 
     private data class State(
@@ -54,7 +64,9 @@ object CredentialStore {
         val btimeUid: String = "",
         val btimeRealUid: String = "",
         val btimeSid: String = "",
-        val btimeToken: String = ""
+        val btimeToken: String = "",
+        val tianyiPhone: String = "",
+        val tianyiCtId: String = ""
     )
 
     @Volatile
@@ -81,7 +93,9 @@ object CredentialStore {
             btimeUid = p.getString(KEY_BTIME_UID, "").orEmpty(),
             btimeRealUid = p.getString(KEY_BTIME_REAL_UID, "").orEmpty(),
             btimeSid = p.getString(KEY_BTIME_SID, "").orEmpty(),
-            btimeToken = p.getString(KEY_BTIME_TOKEN, "").orEmpty()
+            btimeToken = p.getString(KEY_BTIME_TOKEN, "").orEmpty(),
+            tianyiPhone = p.getString(KEY_TIANYI_PHONE, "").orEmpty(),
+            tianyiCtId = p.getString(KEY_TIANYI_CT_ID, "").orEmpty()
         )
         prefs = p
         // 初始化加载可能改变已缓存频道目录（若在此前已访问），强制重建一次
@@ -106,6 +120,13 @@ object CredentialStore {
     }
 
     fun btimePhone(): String = state.btimePhone
+
+    fun tianyiCredentials(): TianyiCredentials {
+        val s = state
+        return TianyiCredentials(s.tianyiCtId, s.tianyiPhone)
+    }
+
+    fun tianyiPhone(): String = state.tianyiPhone
 
     @Synchronized
     fun saveFhx(user: String?, password: String?) {
@@ -155,6 +176,19 @@ object CredentialStore {
             ?.putString(KEY_BTIME_REAL_UID, next.btimeRealUid)
             ?.putString(KEY_BTIME_SID, next.btimeSid)
             ?.putString(KEY_BTIME_TOKEN, next.btimeToken)
+            ?.apply()
+        version++
+    }
+
+    @Synchronized
+    fun saveTianyi(phone: String, ctId: String) {
+        val s = state
+        val next = s.copy(tianyiPhone = phone, tianyiCtId = ctId)
+        if (next == s) return
+        state = next
+        prefs?.edit()
+            ?.putString(KEY_TIANYI_PHONE, next.tianyiPhone)
+            ?.putString(KEY_TIANYI_CT_ID, next.tianyiCtId)
             ?.apply()
         version++
     }

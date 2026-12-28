@@ -26,6 +26,7 @@ import com.clearotttv.tv.provider.PlaylistResult
 import com.clearotttv.tv.provider.QtvProvider
 import com.clearotttv.tv.provider.SztvProvider
 import com.clearotttv.tv.provider.TianjinProvider
+import com.clearotttv.tv.provider.TianyiProvider
 import com.clearotttv.tv.provider.TvProvider
 import com.clearotttv.tv.provider.XhncProvider
 import com.clearotttv.tv.provider.XuexiProvider
@@ -67,6 +68,7 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
             CbnProvider(),
             CsstProvider(),
             BtimeProvider(),
+            TianyiProvider(),
             GdtvProvider(),
             YspProvider(),
             AdyProvider(),
@@ -156,6 +158,18 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
 
                 uri == "/api/credential/btime/sms/login" -> handleCredentialPost(session) { body ->
                     CredentialService.loginBtimeBySmsJson(body)
+                }
+
+                uri == "/api/credential/tianyi/sms/captcha" -> handleCredentialPost(session) {
+                    CredentialService.getTianyiCaptchaJson()
+                }
+
+                uri == "/api/credential/tianyi/sms/send" -> handleCredentialPost(session) { body ->
+                    CredentialService.sendTianyiVerifyCodeJson(body)
+                }
+
+                uri == "/api/credential/tianyi/sms/login" -> handleCredentialPost(session) { body ->
+                    CredentialService.loginTianyiBySmsJson(body)
                 }
 
                 uri.startsWith("/api/") -> handleApi(uri, params, session, base)

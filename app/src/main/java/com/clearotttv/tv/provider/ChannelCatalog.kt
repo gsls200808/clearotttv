@@ -59,7 +59,7 @@ object ChannelCatalog {
         PROVINCES + listOf(GROUP_MOVIE, GROUP_DRAMA, GROUP_KID, GROUP_OTHER)
 
     private val MODULE_PRIORITY = listOf(
-        "cctv", "cbn", "csst", "btime", "migu", "ysp", "xuexi", "gdtv", "jstv", "cztv", "jxntv", "fjtv",
+        "cctv", "cbn", "csst", "btime", "tianyi", "migu", "ysp", "xuexi", "gdtv", "jstv", "cztv", "jxntv", "fjtv",
         "sztv", "kankan", "hn", "fhx", "xhnc", "hndj", "qtv", "tianjin", "liaoning", "dalian", "ady",
     )
 
@@ -69,6 +69,7 @@ object ChannelCatalog {
         "cbn" to Quality(1920, 1080, 2300),
         "csst" to Quality(1280, 720, 1600),
         "btime" to Quality(1920, 1080, 2300),
+        "tianyi" to Quality(1920, 1080, 2300),
         "jstv" to Quality(1920, 1080, 2500),
         "kankan" to Quality(1920, 1080, 2300),
         "sztv" to Quality(1920, 1080, 2250),
@@ -300,6 +301,7 @@ object ChannelCatalog {
         all.addAll(CbnProvider.CHANNELS)
         all.addAll(CsstProvider.CHANNELS)
         all.addAll(BtimeProvider.CHANNELS)
+        all.addAll(TianyiProvider.CHANNELS)
         all.addAll(MiguProvider.CHANNELS)
         all.addAll(YspProvider.CHANNELS)
         all.addAll(XuexiProvider.CHANNELS)

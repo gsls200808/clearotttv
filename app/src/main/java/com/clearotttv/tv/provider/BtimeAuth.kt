@@ -128,28 +128,8 @@ internal object BtimeAuth {
         return HttpUtil.md5Hex(joined + API_SIGN_SALT).substring(3, 10)
     }
 
-    /** 与 JS 的 encodeURIComponent 一致：空格编码为 %20 而不是 + */
     fun encodeQuery(params: Map<String, String>): String =
-        params.entries.joinToString("&") { "${encodeURIComponent(it.key)}=${encodeURIComponent(it.value)}" }
-
-    private fun encodeURIComponent(value: String): String {
-        val sb = StringBuilder()
-        for (byte in value.toByteArray(Charsets.UTF_8)) {
-            val c = byte.toInt() and 0xFF
-            val ch = c.toChar()
-            val unescaped = ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' ||
-                ch == '-' || ch == '_' || ch == '.' || ch == '!' ||
-                ch == '~' || ch == '*' || ch == '\'' || ch == '(' || ch == ')'
-            if (unescaped) {
-                sb.append(ch)
-            } else {
-                sb.append('%')
-                sb.append(HEX[c ushr 4])
-                sb.append(HEX[c and 0x0F])
-            }
+        params.entries.joinToString("&") {
+            "${HttpUtil.encodeURIComponent(it.key)}=${HttpUtil.encodeURIComponent(it.value)}"
         }
-        return sb.toString()
-    }
-
-    private const val HEX = "0123456789ABCDEF"
 }

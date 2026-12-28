@@ -223,4 +223,24 @@ object HttpUtil {
     fun urlEncode(s: String): String = URLEncoder.encode(s, "UTF-8")
 
     fun urlDecode(s: String): String = java.net.URLDecoder.decode(s, "UTF-8")
+
+    /** 与 JS encodeURIComponent 一致：空格编码为 %20 而不是 + */
+    fun encodeURIComponent(value: String): String {
+        val sb = StringBuilder()
+        for (byte in value.toByteArray(Charsets.UTF_8)) {
+            val c = byte.toInt() and 0xFF
+            val ch = c.toChar()
+            val unescaped = ch in 'A'..'Z' || ch in 'a'..'z' || ch in '0'..'9' ||
+                ch == '-' || ch == '_' || ch == '.' || ch == '!' ||
+                ch == '~' || ch == '*' || ch == '\'' || ch == '(' || ch == ')'
+            if (unescaped) {
+                sb.append(ch)
+            } else {
+                sb.append('%')
+                sb.append("0123456789ABCDEF"[c ushr 4])
+                sb.append("0123456789ABCDEF"[c and 0x0F])
+            }
+        }
+        return sb.toString()
+    }
 }
