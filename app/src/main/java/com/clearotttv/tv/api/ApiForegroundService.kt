@@ -11,6 +11,7 @@ import android.os.IBinder
 import com.clearotttv.tv.R
 import com.clearotttv.tv.provider.CredentialStore
 import com.clearotttv.tv.provider.JsRuntime
+import com.clearotttv.tv.provider.TianyiKeepAlive
 
 /** 以前台服务承载内置 HTTP 服务，防止切后台被系统回收 */
 class ApiForegroundService : Service() {
@@ -39,9 +40,11 @@ class ApiForegroundService : Service() {
         JsRuntime.attach(applicationContext)
         CredentialStore.init(applicationContext)
         server = TvApiServer(PORT).also { it.start() }
+        TianyiKeepAlive.start()
     }
 
     override fun onDestroy() {
+        TianyiKeepAlive.stop()
         server?.stop()
         server = null
         super.onDestroy()
