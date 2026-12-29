@@ -134,10 +134,10 @@ class QinghaiProvider : TvProvider {
             val data = try {
                 JSONObject(payload.trim())
             } catch (e: Exception) {
-                throw RuntimeException("$label频道接口没有返回有效 JSON")
+                throw RuntimeException("${label}频道接口没有返回有效 JSON")
             }
             if (!data.isNull("error_code") && data.optInt("error_code") != 200) {
-                throw RuntimeException("$label频道接口拒绝：${data.optString("error_message").ifBlank { data.optString("error_code") }}")
+                throw RuntimeException("${label}频道接口拒绝：${data.optString("error_message").ifBlank { data.optString("error_code") }}")
             }
             val hls = ArrayList<String>()
             val cameras = data.optJSONArray("topic_camera")
@@ -150,7 +150,7 @@ class QinghaiProvider : TvProvider {
                     }
                 }
             }
-            if (hls.isEmpty()) throw RuntimeException("$label没有返回${channel.name}的直播地址")
+            if (hls.isEmpty()) throw RuntimeException("${label}没有返回${channel.name}的直播地址")
             var own: URL? = null
             for (value in hls) {
                 try {
@@ -163,7 +163,7 @@ class QinghaiProvider : TvProvider {
                     // 单路异常跳过
                 }
             }
-            val ownUrl = own ?: throw RuntimeException("$label没有返回${channel.name}的官方直播流")
+            val ownUrl = own ?: throw RuntimeException("${label}没有返回${channel.name}的官方直播流")
             val query = ownUrl.query.orEmpty().split('&').associate { pair ->
                 val idx = pair.indexOf('=')
                 if (idx < 0) pair to "" else pair.substring(0, idx) to pair.substring(idx + 1)
