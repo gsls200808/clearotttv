@@ -104,7 +104,7 @@ class MainActivity : Activity() {
             mediaInfoProvider = { currentMediaInfo() }
             modeLabelProvider = { this@MainActivity.overlay.modeLabel() }
             onSwitchMode = { switchChannelMode() }
-            onProviderChanged = { overlay.reloadIfNeeded() }
+            onProviderChanged = { this@MainActivity.overlay.reloadIfNeeded() }
             visibility = View.GONE
         }
         root.addView(systemMenu, FrameLayout.LayoutParams(
