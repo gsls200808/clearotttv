@@ -60,7 +60,7 @@ object ChannelCatalog {
 
     private val MODULE_PRIORITY = listOf(
         "cctv", "cbn", "csst", "btime", "tianyi", "migu", "ysp", "xuexi", "gdtv", "jstv", "cztv", "jxntv", "fjtv",
-        "sztv", "kankan", "hn", "fhx", "xhnc", "hndj", "qtv", "tianjin", "liaoning", "dalian", "ady",
+        "sztv", "kankan", "hn", "fhx", "xhnc", "hndj", "qtv", "tianjin", "hlj", "liaoning", "dalian", "ady",
     )
 
     // 各源默认质量（按实际播放分片抽样实测），同频道名时高分辨率/高码率来源排前面
@@ -79,6 +79,7 @@ object ChannelCatalog {
         "ady" to Quality(1280, 720, 1100),
         "qtv" to Quality(1280, 720, 1150),
         "tianjin" to Quality(1920, 1080, 2500),
+        "hlj" to Quality(1920, 1080, 2700),
         "liaoning" to Quality(1280, 720, 1500),
         "dalian" to Quality(1280, 720, 1200),
         "jxntv" to Quality(1280, 720, 900),
@@ -220,11 +221,12 @@ object ChannelCatalog {
         "hndj:河南武术世界" to "武术世界",
         "hn:湖南卫视频道" to "湖南卫视",
         "tianjin:天津卫视" to "天津卫视 4K",
+        "csst:黑龙江农业・科教频道" to "黑龙江农业科教",
     )
     private val KEEP_SUFFIX = setOf("梨园频道", "书画频道", "戏曲频道")
 
     private val LOCAL_PROVINCE_MODULES = setOf(
-        "gdtv", "jstv", "cztv", "jxntv", "fjtv", "hn", "hndj", "kankan", "fhx", "tianjin", "liaoning",
+        "gdtv", "jstv", "cztv", "jxntv", "fjtv", "hn", "hndj", "kankan", "fhx", "tianjin", "hlj", "liaoning",
         "btime",
     )
     private val LOCAL_CITY_MODULES = setOf("sztv", "qtv", "dalian")
@@ -318,6 +320,7 @@ object ChannelCatalog {
         all.addAll(HndjProvider.CHANNELS.map { TvChannel("hndj", it.vodId, it.name, "河南广电") })
         all.addAll(QtvProvider.CHANNELS)
         all.addAll(TianjinProvider.CHANNELS)
+        all.addAll(HeilongjiangProvider.CHANNELS)
         all.addAll(LiaoningProvider.CHANNELS)
         all.addAll(DalianProvider.CHANNELS)
         all.addAll(AdyProvider.CHANNELS)
@@ -423,6 +426,9 @@ object ChannelCatalog {
         Regex("^CETV[- ]?(\\d+)$", RegexOption.IGNORE_CASE).find(raw)?.let { m ->
             return "中国教育电视台${m.groupValues[1]}" to "中国教育电视台${m.groupValues[1]}"
         }
+        Regex("^中国教育电视台CETV[- ]?(\\d+)$", RegexOption.IGNORE_CASE).find(raw)?.let { m ->
+            return "中国教育电视台${m.groupValues[1]}" to "中国教育电视台${m.groupValues[1]}"
+        }
 
         var name = RENAME["$module:$raw"] ?: RENAME[raw] ?: raw
         if (name.endsWith("高清") && !name.contains("CCTV")) name = name.removeSuffix("高清")
@@ -483,6 +489,7 @@ object ChannelCatalog {
             "xhnc" -> return "湖南"
             "kankan" -> return "上海"
             "btime" -> return "北京"
+            "hlj" -> return "黑龙江"
             "liaoning", "dalian" -> return "辽宁"
             "fhx" -> return "香港"
         }

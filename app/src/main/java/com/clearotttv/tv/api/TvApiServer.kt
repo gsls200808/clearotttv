@@ -14,6 +14,7 @@ import com.clearotttv.tv.provider.DalianProvider
 import com.clearotttv.tv.provider.FhxProvider
 import com.clearotttv.tv.provider.FjtvProvider
 import com.clearotttv.tv.provider.GdtvProvider
+import com.clearotttv.tv.provider.HeilongjiangProvider
 import com.clearotttv.tv.provider.HndjForbiddenException
 import com.clearotttv.tv.provider.HndjProvider
 import com.clearotttv.tv.provider.HnProvider
@@ -57,6 +58,7 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
             JxntvProvider(),
             QtvProvider(),
             TianjinProvider(),
+            HeilongjiangProvider(),
             LiaoningProvider(),
             DalianProvider(),
             SztvProvider(),
