@@ -280,7 +280,7 @@ class QinghaiProvider : TvProvider {
         if (hit != null && hit.usableUntil > now && (hit.refreshAt > now || hit.retryAt > now)) {
             return hit.url
         }
-        return synchronized(streamLocks.computeIfAbsent(channel.ref) { Any() }) {
+        return synchronized(HttpUtil.lockFor(streamLocks, channel.ref)) {
             val t = System.currentTimeMillis()
             val current = streamCache[channel.ref]
             if (current != null && current.usableUntil > t && (current.refreshAt > t || current.retryAt > t)) {

@@ -309,7 +309,7 @@ class HeilongjiangProvider : TvProvider {
                     if (uri.startsWith("data:", ignoreCase = true)) return@replace m.value
                     try {
                         val abs = mediaUrl(HttpUtil.resolveUrl(url, uri))
-                        "URI=\"$base/api/heilongjiang/seg?u=${encodeB64Url(abs)}\""
+                        "URI=\"$base/api/hlj/seg?u=${encodeB64Url(abs)}\""
                     } catch (e: Exception) {
                         m.value
                     }
@@ -317,7 +317,7 @@ class HeilongjiangProvider : TvProvider {
             } else {
                 try {
                     val abs = mediaUrl(HttpUtil.resolveUrl(url, t))
-                    "$base/api/heilongjiang/seg?u=${encodeB64Url(abs)}"
+                    "$base/api/hlj/seg?u=${encodeB64Url(abs)}"
                 } catch (e: Exception) {
                     line
                 }

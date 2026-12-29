@@ -157,7 +157,7 @@ class ChongqingProvider : TvProvider {
         ) {
             return cached.url
         }
-        return synchronized(signedLocks.computeIfAbsent(row.id) { Any() }) {
+        return synchronized(HttpUtil.lockFor(signedLocks, row.id)) {
             val current = signedCache[row.id]
             val t = System.currentTimeMillis()
             if (current != null &&

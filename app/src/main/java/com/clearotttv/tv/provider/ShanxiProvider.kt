@@ -316,7 +316,7 @@ class ShanxiProvider : TvProvider {
         ) {
             return hit.value
         }
-        return synchronized(cityLocks.computeIfAbsent(channel.ref) { Any() }) {
+        return synchronized(HttpUtil.lockFor(cityLocks, channel.ref)) {
             val current = cityCache[channel.ref]
             val t = System.currentTimeMillis()
             if (current != null &&

@@ -516,7 +516,7 @@ class SichuanCitiesProvider : TvProvider {
         val key = "$url|${options.method}|${options.body.orEmpty()}|${options.tenant}"
         val now = System.currentTimeMillis()
         readCache[key]?.takeIf { it.text != null && it.exp > now }?.let { return it.text!! }
-        return synchronized(readLocks.computeIfAbsent(key) { Any() }) {
+        return synchronized(HttpUtil.lockFor(readLocks, key)) {
             val current = readCache[key]
             if (current != null && current.text != null && current.exp > System.currentTimeMillis()) {
                 current.text!!
@@ -548,7 +548,7 @@ class SichuanCitiesProvider : TvProvider {
             dispatchCache[channel.id] = DispatchCache(it.url, now + 10 * 60_000L)
             return it.url!!
         }
-        return synchronized(dispatchLocks.computeIfAbsent(channel.id) { Any() }) {
+        return synchronized(HttpUtil.lockFor(dispatchLocks, channel.id)) {
             val current = dispatchCache[channel.id]
             val t = System.currentTimeMillis()
             if (current != null && current.url != null && current.exp > t) {

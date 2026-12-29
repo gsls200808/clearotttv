@@ -150,7 +150,7 @@ class GzstvProvider : TvProvider {
         ) {
             return cached.url
         }
-        return synchronized(tokenLocks.computeIfAbsent(channel.ref) { Any() }) {
+        return synchronized(HttpUtil.lockFor(tokenLocks, channel.ref)) {
             val current = tokenCache[channel.ref]
             val t = System.currentTimeMillis()
             if (current != null &&

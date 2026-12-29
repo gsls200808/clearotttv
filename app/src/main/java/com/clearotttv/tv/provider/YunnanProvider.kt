@@ -228,7 +228,7 @@ class YunnanProvider : TvProvider {
     private fun catalogText(label: String, timeoutMs: Int): String {
         val now = System.currentTimeMillis()
         catalogCache[label]?.takeIf { it.text.isNotEmpty() && it.refreshAt > now }?.let { return it.text }
-        return synchronized(catalogLocks.computeIfAbsent(label) { Any() }) {
+        return synchronized(HttpUtil.lockFor(catalogLocks, label)) {
             val current = catalogCache[label]
             if (current != null && current.text.isNotEmpty() && current.refreshAt > System.currentTimeMillis()) {
                 current.text
@@ -292,7 +292,7 @@ class YunnanProvider : TvProvider {
         ) {
             return cached.url
         }
-        return synchronized(streamLocks.computeIfAbsent(channel.ref) { Any() }) {
+        return synchronized(HttpUtil.lockFor(streamLocks, channel.ref)) {
             val current = streamCache[channel.ref]
             val t = System.currentTimeMillis()
             if (current != null &&

@@ -199,7 +199,7 @@ class ChengduProvider : TvProvider {
     private fun resolveManifestUrl(channel: ChengduChannel): String {
         val now = System.currentTimeMillis()
         signedCache[channel.id]?.takeIf { it.exp > now }?.let { return it.url }
-        return synchronized(signedLocks.computeIfAbsent(channel.id) { Any() }) {
+        return synchronized(HttpUtil.lockFor(signedLocks, channel.id)) {
             val current = signedCache[channel.id]
             if (current != null && current.exp > System.currentTimeMillis()) {
                 current.url

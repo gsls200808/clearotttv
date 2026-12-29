@@ -94,6 +94,12 @@ object HttpUtil {
         override fun getSupportedCipherSuites(): Array<String> = base.supportedCipherSuites
     }
 
+    /** Android 5.1 的 ConcurrentHashMap 没有 computeIfAbsent，用 putIfAbsent 生成 per-key 锁 */
+    internal fun lockFor(map: java.util.concurrent.ConcurrentHashMap<String, Any>, key: String): Any {
+        val created = Any()
+        return map.putIfAbsent(key, created) ?: created
+    }
+
     internal fun factoryFor(host: String): SSLSocketFactory = when {
         host.equals("bapi.guangdianyun.tv", ignoreCase = true) ||
             host.endsWith(".guangdianyun.tv", ignoreCase = true) -> adyTlsFactory
