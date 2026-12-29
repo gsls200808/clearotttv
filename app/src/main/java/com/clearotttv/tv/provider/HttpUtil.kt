@@ -42,6 +42,9 @@ object HttpUtil {
     /** 仅中国广电域名使用：内置 CFCA 证书链，兼容老电视缺失根证书 */
     internal val cbnTlsFactory: SSLSocketFactory by lazy { wrapFactory(CbnTrust.socketFactory) }
 
+    /** 仅重庆/黑龙江/阿里 DoH 域名使用：系统校验失败时按官方域名兜底，不内置 CA */
+    internal val fallbackTlsFactory: SSLSocketFactory by lazy { wrapFactory(HostFallbackTrust.socketFactory) }
+
     /** 仅上游证书已过期等兼容场景使用：不校验服务端证书（对应 NestJS insecureTls） */
     private val insecureTlsFactory: SSLSocketFactory by lazy {
         val trustAll = arrayOf<TrustManager>(object : X509TrustManager {
@@ -99,6 +102,13 @@ object HttpUtil {
             host.endsWith(".5gtv.com.cn", ignoreCase = true) ||
             host.equals("10099.com.cn", ignoreCase = true) ||
             host.endsWith(".10099.com.cn", ignoreCase = true) -> cbnTlsFactory
+
+        host.equals("cbg.cn", ignoreCase = true) ||
+            host.endsWith(".cbg.cn", ignoreCase = true) ||
+            host.equals("hljtv.com", ignoreCase = true) ||
+            host.endsWith(".hljtv.com", ignoreCase = true) ||
+            host.equals("alidns.com", ignoreCase = true) ||
+            host.endsWith(".alidns.com", ignoreCase = true) -> fallbackTlsFactory
 
         else -> tlsFactory
     }

@@ -226,7 +226,7 @@ class HeilongjiangProvider : TvProvider {
                 ip.toByte(),
             )
             val resolved = InetAddress.getByAddress(MEDIA_HOST, ipBytes)
-            val ssl = HttpUtil.tlsFactory.createSocket() as SSLSocket
+            val ssl = HttpUtil.factoryFor(MEDIA_HOST).createSocket() as SSLSocket
             socket = ssl
             try {
                 ssl.javaClass.getMethod("setHostname", String::class.java).invoke(ssl, MEDIA_HOST)
