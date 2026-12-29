@@ -248,6 +248,16 @@ object ChannelCatalog {
     )
     private val KEEP_SUFFIX = setOf("梨园频道", "书画频道", "戏曲频道")
 
+    /** 过于通用的栏目名，不参与「有短取短」的包含匹配，避免误合并不同地方台 */
+    private val GENERIC_NORMALIZED_NAMES = setOf(
+        "新闻", "综合", "生活", "少儿", "科教", "都市", "影视", "公共", "经济", "教育", "体育",
+        "财经", "农村", "文旅", "文艺", "纪录", "电影", "频道", "卫视", "电台", "广播",
+        "农牧", "农业", "文体", "健康", "旅游", "移动", "资讯", "故事", "剧场", "时尚", "法治",
+        "戏曲", "书画", "政法", "百姓", "人物", "Discovery",
+        "新闻综合", "经济生活", "农业科教", "少儿科教", "文体娱乐", "都市生活", "公共农业",
+        "旅游生活", "移动电视", "体育休闲", "公共新闻", "民生休闲", "政法", "生活资讯",
+    )
+
     private val LOCAL_PROVINCE_MODULES = setOf(
         "gdtv", "jstv", "cztv", "jxntv", "fjtv", "hn", "hndj", "kankan", "fhx", "tianjin", "hlj", "jlntv", "nmtv",
         "liaoning", "btime", "gzstv", "gansu", "yunnan", "shanxi", "shaanxi", "qinghai", "anhui", "xinjiang",
@@ -365,7 +375,7 @@ object ChannelCatalog {
         all.addAll(AnhuiProvider.TV_CHANNELS)
         all.addAll(XinjiangProvider.TV_CHANNELS)
 
-        return all.map { ch ->
+        val entries = all.map { ch ->
             val (canonical, epg) = normalize(ch.module, ch.name)
             val radio = isRadioChannel(ch, canonical)
             val group = if (radio) radioGroupOf(ch, canonical) else groupOf(ch, canonical)
@@ -375,6 +385,51 @@ object ChannelCatalog {
                 q.width, q.height, q.bitrateKbps, radio,
             )
         }
+        return normalizeShortestNames(entries)
+    }
+
+    /**
+     * 中国视听等源的频道名常带省名、台名或「频道」等前后缀，与后加源的同频道名称不一致；
+     * 同组同类型内若中国视听名称包含某个更短的官方名称（前缀或后缀），则归一到该短名，
+     * 并对同一规范频道统一取最短显示名（有短取短），避免重复条目。
+     */
+    private fun normalizeShortestNames(entries: List<Entry>): List<Entry> {
+        val out = entries.toMutableList()
+        val indicesByBucket = entries.indices.groupBy { entries[it].group to entries[it].isRadio }
+        for ((_, indices) in indicesByBucket) {
+            val bucket = indices.map { entries[it] }
+            val shortNames = bucket.asSequence()
+                .filter { it.module != "csst" && it.name.length >= 2 }
+                .map { it.name }
+                .filter { it !in PROVINCES && it !in GENERIC_NORMALIZED_NAMES }
+                .distinct()
+                .sortedBy { it.length }
+                .toList()
+            val aliases = HashMap<String, String>()
+            for (e in bucket) {
+                if (e.module != "csst") continue
+                shortNames.firstOrNull { k ->
+                    k.length < e.name.length && (e.name.startsWith(k) || e.name.endsWith(k))
+                }?.let { aliases[e.name] = it }
+            }
+            fun resolve(name: String): String {
+                var cur = name
+                while (true) {
+                    val next = aliases[cur] ?: return cur
+                    if (next == cur) return cur
+                    cur = next
+                }
+            }
+            val byCanonical = LinkedHashMap<String, MutableList<Int>>()
+            for (i in indices) byCanonical.getOrPut(resolve(entries[i].name)) { ArrayList() }.add(i)
+            for ((_, groupIndices) in byCanonical) {
+                val shortest = groupIndices.minByOrNull { entries[it].name.length }!!.let { entries[it].name }
+                for (i in groupIndices) {
+                    if (entries[i].name != shortest) out[i] = entries[i].copy(name = shortest)
+                }
+            }
+        }
+        return out
     }
 
     /** 学习强国除卫视/CETV/山东教育外的条目为广播，广电云中名称含广播/电台/之声/FM 的为广播 */
@@ -470,7 +525,11 @@ object ChannelCatalog {
             return "中国教育电视台${m.groupValues[1]}" to "中国教育电视台${m.groupValues[1]}"
         }
 
-        var name = RENAME["$module:$raw"] ?: RENAME[raw] ?: raw
+        var name = (RENAME["$module:$raw"] ?: RENAME[raw] ?: raw)
+            .replace(Regex("[·•・・･∙●▪►▸▶►>》»～~|｜/\\\\]+"), "")
+            .replace("广播电视台", "")
+            .replace("电视台", "")
+            .trim()
         if (name.endsWith("高清") && !name.contains("CCTV")) name = name.removeSuffix("高清")
         if (name.endsWith("频道") && name !in KEEP_SUFFIX && !name.startsWith("熊猫频道")) {
             name = name.removeSuffix("频道")
