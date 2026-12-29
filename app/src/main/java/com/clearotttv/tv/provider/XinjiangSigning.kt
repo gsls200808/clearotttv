@@ -1,5 +1,6 @@
 package com.clearotttv.tv.provider
 
+import java.net.URL
 import java.security.KeyFactory
 import java.security.MessageDigest
 import java.security.spec.X509EncodedKeySpec
@@ -194,12 +195,13 @@ object XinjiangSigning {
         return tokens
     }
 
-    private fun evaluateArithmetic(tokens: List<String>): Double {
-        var at = 0
-        fun peek(): String? = tokens.getOrNull(at)
-        fun eat(): String = tokens[at++]
+    private class ArithmeticParser(private val tokens: List<String>) {
+        private var at = 0
 
-        fun factor(): Double {
+        private fun peek(): String? = tokens.getOrNull(at)
+        private fun eat(): String = tokens[at++]
+
+        private fun factor(): Double {
             if (peek() == "(") {
                 eat()
                 val value = sum()
@@ -212,13 +214,13 @@ object XinjiangSigning {
             return token.toDouble()
         }
 
-        fun unary(): Double {
+        private fun unary(): Double {
             if (peek() == "-") { eat(); return -unary() }
             if (peek() == "+") { eat(); return unary() }
             return factor()
         }
 
-        fun product(): Double {
+        private fun product(): Double {
             var value = unary()
             while (peek() == "*" || peek() == "/") {
                 val op = eat()
@@ -228,7 +230,7 @@ object XinjiangSigning {
             return value
         }
 
-        fun sum(): Double {
+        private fun sum(): Double {
             var value = product()
             while (peek() == "+" || peek() == "-") {
                 val op = eat()
@@ -238,10 +240,14 @@ object XinjiangSigning {
             return value
         }
 
-        val value = sum()
-        if (at != tokens.size) throw RuntimeException("自检表达式尾部残留")
-        return value
+        fun parse(): Double {
+            val value = sum()
+            if (at != tokens.size) throw RuntimeException("自检表达式尾部残留")
+            return value
+        }
     }
+
+    private fun evaluateArithmetic(tokens: List<String>): Double = ArithmeticParser(tokens).parse()
 
     private fun decoderPattern(arrayName: String): Regex {
         val name = escapeRegExp(arrayName)

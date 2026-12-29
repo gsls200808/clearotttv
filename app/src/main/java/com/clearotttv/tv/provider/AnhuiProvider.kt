@@ -292,6 +292,12 @@ class AnhuiProvider : TvProvider {
             return officialHlsUrl("$liveDomain/$liveId.m3u8?txSecret=$txSecret&txTime=$txTime", catalogHost)
         }
 
+        private fun requestOnce(url: String, headers: Map<String, String>, maxBytes: Int = MAX_RESPONSE_BYTES): HttpResult {
+            val res = HttpUtil.request(url, "GET", headers, null, 15000, false)
+            if (res.body.size > maxBytes) throw RuntimeException("安徽视讯上游响应过大")
+            return HttpResult(res.status, res.body, url, res.header("Location"))
+        }
+
         private fun requestApiText(url: String, label: String): String {
             val headers = mapOf("User-Agent" to API_UA, "Accept" to "application/json")
             var primaryStatus = 0
@@ -351,12 +357,6 @@ class AnhuiProvider : TvProvider {
     private val streams = ConcurrentHashMap<String, StreamEntry>()
     private val knownCatalogHosts = java.util.Collections.newSetFromMap(ConcurrentHashMap<String, Boolean>())
     private val mediaCache = ConcurrentHashMap<String, Pair<ByteArray, Long>>()
-
-    private fun requestOnce(url: String, headers: Map<String, String>, maxBytes: Int = MAX_RESPONSE_BYTES): HttpResult {
-        val res = HttpUtil.request(url, "GET", headers, null, 15000, false)
-        if (res.body.size > maxBytes) throw RuntimeException("安徽视讯上游响应过大")
-        return HttpResult(res.status, res.body, url, res.header("Location"))
-    }
 
     private fun liveConfigFor(now: Long): LiveConfig {
         liveConfig?.let { if (it.expiresAt > now) return it.value }
@@ -463,7 +463,7 @@ class AnhuiProvider : TvProvider {
     private fun isCertMismatch(e: Exception): Boolean {
         var cur: Throwable? = e
         while (cur != null) {
-            if (cur is java.net.SSLException || cur.javaClass.simpleName.contains("Cert") ||
+            if (cur.javaClass.simpleName.contains("SSL") || cur.javaClass.simpleName.contains("Cert") ||
                 cur.message.orEmpty().contains("Certificate") || cur.message.orEmpty().contains("Hostname")
             ) return true
             cur = cur.cause
