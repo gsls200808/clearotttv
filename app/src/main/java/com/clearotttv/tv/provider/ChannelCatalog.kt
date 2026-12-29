@@ -62,6 +62,7 @@ object ChannelCatalog {
         "cctv", "cbn", "csst", "btime", "tianyi", "migu", "ysp", "xuexi", "gdtv", "jstv", "cztv", "jxntv", "fjtv",
         "sztv", "kankan", "hn", "fhx", "xhnc", "hndj", "qtv", "tianjin", "hlj", "jlntv", "nmtv", "liaoning", "dalian", "ady",
         "chongqing", "chengdu", "sichuan-cities", "gzstv", "gansu", "yunnan", "shanxi", "shaanxi", "qinghai",
+        "anhui", "xinjiang",
     )
 
     // 各源默认质量（按实际播放分片抽样实测），同频道名时高分辨率/高码率来源排前面
@@ -92,6 +93,8 @@ object ChannelCatalog {
         "shanxi" to Quality(1280, 720, 1400),
         "shaanxi" to Quality(1280, 720, 1400),
         "qinghai" to Quality(1280, 720, 1400),
+        "anhui" to Quality(1280, 720, 1400),
+        "xinjiang" to Quality(1280, 720, 1400),
         "liaoning" to Quality(1280, 720, 1500),
         "dalian" to Quality(1280, 720, 1200),
         "jxntv" to Quality(1280, 720, 900),
@@ -247,7 +250,7 @@ object ChannelCatalog {
 
     private val LOCAL_PROVINCE_MODULES = setOf(
         "gdtv", "jstv", "cztv", "jxntv", "fjtv", "hn", "hndj", "kankan", "fhx", "tianjin", "hlj", "jlntv", "nmtv",
-        "liaoning", "btime", "gzstv", "gansu", "yunnan", "shanxi", "shaanxi", "qinghai",
+        "liaoning", "btime", "gzstv", "gansu", "yunnan", "shanxi", "shaanxi", "qinghai", "anhui", "xinjiang",
     )
     private val LOCAL_CITY_MODULES = setOf("sztv", "qtv", "dalian")
     private val SHOPPING_KEYWORDS = listOf("购物", "好易购", "快乐购")
@@ -359,6 +362,8 @@ object ChannelCatalog {
         all.addAll(ShanxiProvider.TV_CHANNELS)
         all.addAll(ShaanxiProvider.TV_CHANNELS)
         all.addAll(QinghaiProvider.TV_CHANNELS)
+        all.addAll(AnhuiProvider.TV_CHANNELS)
+        all.addAll(XinjiangProvider.TV_CHANNELS)
 
         return all.map { ch ->
             val (canonical, epg) = normalize(ch.module, ch.name)
@@ -536,6 +541,8 @@ object ChannelCatalog {
             "shanxi" -> return "山西"
             "shaanxi" -> return "陕西"
             "qinghai" -> return "青海"
+            "anhui" -> return "安徽"
+            "xinjiang" -> return "新疆"
             "fhx" -> return "香港"
         }
         for ((kw, p) in PROVINCE_KEYWORDS) if (name.contains(kw)) return p

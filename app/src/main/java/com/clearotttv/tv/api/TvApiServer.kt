@@ -1,6 +1,7 @@
 package com.clearotttv.tv.api
 
 import com.clearotttv.tv.provider.AdyProvider
+import com.clearotttv.tv.provider.AnhuiProvider
 import com.clearotttv.tv.provider.ApiError
 import com.clearotttv.tv.provider.BtimeProvider
 import com.clearotttv.tv.provider.CbnProvider
@@ -40,6 +41,7 @@ import com.clearotttv.tv.provider.TianjinProvider
 import com.clearotttv.tv.provider.TianyiProvider
 import com.clearotttv.tv.provider.TvProvider
 import com.clearotttv.tv.provider.XhncProvider
+import com.clearotttv.tv.provider.XinjiangProvider
 import com.clearotttv.tv.provider.XuexiProvider
 import com.clearotttv.tv.provider.YspProvider
 import com.clearotttv.tv.provider.YunnanProvider
@@ -96,6 +98,8 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
             ShanxiProvider(),
             ShaanxiProvider(),
             QinghaiProvider(),
+            AnhuiProvider(),
+            XinjiangProvider(),
         ).associateBy { it.module }
     }
 
