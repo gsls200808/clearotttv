@@ -61,7 +61,7 @@ object ChannelCatalog {
     private val MODULE_PRIORITY = listOf(
         "cctv", "cbn", "csst", "btime", "tianyi", "migu", "ysp", "xuexi", "gdtv", "jstv", "cztv", "jxntv", "fjtv",
         "sztv", "kankan", "hn", "fhx", "xhnc", "hndj", "qtv", "tianjin", "hlj", "jlntv", "nmtv", "liaoning", "dalian", "ady",
-        "chongqing", "chengdu", "sichuan-cities",
+        "chongqing", "chengdu", "sichuan-cities", "gzstv", "gansu",
     )
 
     // 各源默认质量（按实际播放分片抽样实测），同频道名时高分辨率/高码率来源排前面
@@ -86,6 +86,8 @@ object ChannelCatalog {
         "chongqing" to Quality(1280, 720, 1600),
         "chengdu" to Quality(1280, 720, 1500),
         "sichuan-cities" to Quality(1280, 720, 1200),
+        "gzstv" to Quality(1280, 720, 1400),
+        "gansu" to Quality(1280, 720, 1400),
         "liaoning" to Quality(1280, 720, 1500),
         "dalian" to Quality(1280, 720, 1200),
         "jxntv" to Quality(1280, 720, 900),
@@ -241,7 +243,7 @@ object ChannelCatalog {
 
     private val LOCAL_PROVINCE_MODULES = setOf(
         "gdtv", "jstv", "cztv", "jxntv", "fjtv", "hn", "hndj", "kankan", "fhx", "tianjin", "hlj", "jlntv", "nmtv",
-        "liaoning", "btime",
+        "liaoning", "btime", "gzstv", "gansu",
     )
     private val LOCAL_CITY_MODULES = setOf("sztv", "qtv", "dalian")
     private val SHOPPING_KEYWORDS = listOf("购物", "好易购", "快乐购")
@@ -347,6 +349,8 @@ object ChannelCatalog {
         all.addAll(ChongqingProvider.CHANNELS)
         all.addAll(ChengduProvider.TV_CHANNELS)
         all.addAll(SichuanCitiesProvider.TV_CHANNELS)
+        all.addAll(GzstvProvider.TV_CHANNELS)
+        all.addAll(GansuProvider.TV_CHANNELS)
 
         return all.map { ch ->
             val (canonical, epg) = normalize(ch.module, ch.name)
@@ -518,6 +522,8 @@ object ChannelCatalog {
             "liaoning", "dalian" -> return "辽宁"
             "chongqing" -> return "重庆"
             "chengdu", "sichuan-cities" -> return "四川"
+            "gzstv" -> return "贵州"
+            "gansu" -> return "甘肃"
             "fhx" -> return "香港"
         }
         for ((kw, p) in PROVINCE_KEYWORDS) if (name.contains(kw)) return p
