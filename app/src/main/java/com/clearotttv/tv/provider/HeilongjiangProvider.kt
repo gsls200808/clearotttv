@@ -41,7 +41,7 @@ class HeilongjiangProvider : TvProvider {
         private const val MEDIA_PATH_PREFIX = "/live/"
         private const val DNS_URL = "https://dns.alidns.com/resolve?name=$MEDIA_HOST&type=A"
         private const val DNS_LOOKUP_TIMEOUT_MS = 2000L
-        private const val DNS_DOH_TIMEOUT_MS = 5000L
+        private const val DNS_DOH_TIMEOUT_MS = 5000
         private const val DNS_TTL_CAP_MS = 600_000L
         private const val MAX_MANIFEST_BYTES = 256 * 1024
         private const val UPSTREAM_TIMEOUT_MS = 15000
@@ -306,12 +306,12 @@ class HeilongjiangProvider : TvProvider {
             if (t.startsWith("#")) {
                 line.replace(Regex("URI=\"([^\"]+)\"")) { m ->
                     val uri = m.groupValues[1]
-                    if (uri.startsWith("data:", ignoreCase = true)) return@replace m
+                    if (uri.startsWith("data:", ignoreCase = true)) return@replace m.value
                     try {
                         val abs = mediaUrl(HttpUtil.resolveUrl(url, uri))
                         "URI=\"$base/api/heilongjiang/seg?u=${encodeB64Url(abs)}\""
                     } catch (e: Exception) {
-                        m
+                        m.value
                     }
                 }
             } else {
