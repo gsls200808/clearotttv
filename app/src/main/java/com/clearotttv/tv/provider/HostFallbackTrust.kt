@@ -11,7 +11,7 @@ import javax.net.ssl.X509TrustManager
 /**
  * 参照奥点云、中国广电的域名兜底逻辑，处理 Android 5.1 等老电视系统信任库缺失新根的问题。
  * 不内置任何 CA：先走系统校验，仅在失败且叶证书有效、SAN/CN 命中官方域名白名单时放行。
- * 仅通过 HttpUtil.factoryFor 应用于 *.cbg.cn、*.hljtv.com、*.alidns.com。
+ * 仅通过 HttpUtil.factoryFor 应用于 *.cbg.cn。
  */
 internal object HostFallbackTrust {
     @Volatile
@@ -22,7 +22,7 @@ internal object HostFallbackTrust {
     var lastFailure: String = ""
         private set
 
-    private val ALLOWED_SAN = listOf("*.cbg.cn", "*.hljtv.com", "*.alidns.com")
+    private val ALLOWED_SAN = listOf("*.cbg.cn")
 
     val socketFactory: SSLSocketFactory by lazy {
         val system = trustManager(null)

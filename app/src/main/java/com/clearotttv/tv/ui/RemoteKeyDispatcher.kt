@@ -39,7 +39,7 @@ internal class LongPressPager(var onStep: (Int) -> Unit) {
 
 /**
  * 菜单关闭：左右切源、上下切台（组内循环）、OK 弹出组/频道两级菜单、Back 退出。
- * 菜单打开：一级选组、OK 进入二级选台、OK 确认播放并关闭菜单；Back 关闭菜单。
+ * 菜单打开：一级选组、OK 进入二级选台、OK 确认播放并关闭菜单；Back 或在分组列按左键关闭菜单。
  */
 internal class RemoteKeyDispatcher(
     private val overlay: ChannelOverlayView,
@@ -101,6 +101,9 @@ internal class RemoteKeyDispatcher(
                 } else if (!overlay.groupHasFocus()) {
                     // 右侧频道列表展开时，左键回到左侧分组列表
                     overlay.collapseToGroups()
+                } else {
+                    // 已在分组列表时，左键退出整个分组菜单
+                    onHideMenu()
                 }
                 true
             }

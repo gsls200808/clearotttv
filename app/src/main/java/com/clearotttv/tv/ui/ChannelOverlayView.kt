@@ -349,6 +349,18 @@ class ChannelOverlayView(context: Context) : LinearLayout(context) {
         focusGroupList()
     }
 
+    /** 退出菜单时回到实际播放频道所在分组：仅浏览分组而未确认播放时，不把浏览状态带出菜单 */
+    fun restoreToPlaying() {
+        val k = playingKey ?: return
+        val groupIndex = groups.indexOfFirst { (_, channels) -> channels.any { key(it) == k } }
+        if (groupIndex < 0) return
+        currentGroupIndex = groupIndex
+        loadGroup(groupIndex, false)
+        refresh()
+        setGroupSelectionSilently(groupIndex)
+        setChannelSelectionSilently(selectedPosition)
+    }
+
     fun isAtFirstChannel(): Boolean =
         if (groupHasFocus()) currentGroupIndex <= 0 else selectedPosition <= 0
 

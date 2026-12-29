@@ -274,6 +274,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun hideOverlay() {
         remoteKeys.cancelLongPress()
+        overlay.restoreToPlaying()
         overlay.visibility = View.GONE
     }
 
