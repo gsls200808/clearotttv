@@ -35,6 +35,10 @@ object CredentialStore {
     private const val KEY_BTIME_TOKEN = "BTIME_TOKEN"
     private const val KEY_TIANYI_PHONE = "TIANYI_PHONE"
     private const val KEY_TIANYI_CT_ID = "TIANYI_CT_ID"
+    private const val KEY_DISABLED_PROVIDERS = "DISABLED_PROVIDERS"
+
+    /** 默认仅禁用中国视听（频道与后加源重复且数量大），其余提供商全部启用 */
+    private val DEFAULT_DISABLED_PROVIDERS = setOf("csst")
 
     /** 北京时间短信登录凭据：uid/sid/token 用于播放接口鉴权 */
     data class BtimeCredentials(
@@ -66,7 +70,8 @@ object CredentialStore {
         val btimeSid: String = "",
         val btimeToken: String = "",
         val tianyiPhone: String = "",
-        val tianyiCtId: String = ""
+        val tianyiCtId: String = "",
+        val disabledProviders: Set<String> = DEFAULT_DISABLED_PROVIDERS
     )
 
     @Volatile
@@ -95,7 +100,9 @@ object CredentialStore {
             btimeSid = p.getString(KEY_BTIME_SID, "").orEmpty(),
             btimeToken = p.getString(KEY_BTIME_TOKEN, "").orEmpty(),
             tianyiPhone = p.getString(KEY_TIANYI_PHONE, "").orEmpty(),
-            tianyiCtId = p.getString(KEY_TIANYI_CT_ID, "").orEmpty()
+            tianyiCtId = p.getString(KEY_TIANYI_CT_ID, "").orEmpty(),
+            disabledProviders = p.getStringSet(KEY_DISABLED_PROVIDERS, null)?.toSet()
+                ?: DEFAULT_DISABLED_PROVIDERS,
         )
         prefs = p
         // 初始化加载可能改变已缓存频道目录（若在此前已访问），强制重建一次
@@ -127,6 +134,19 @@ object CredentialStore {
     }
 
     fun tianyiPhone(): String = state.tianyiPhone
+
+    @Synchronized
+    fun isProviderEnabled(module: String): Boolean = module !in state.disabledProviders
+
+    @Synchronized
+    fun setProviderEnabled(module: String, enabled: Boolean) {
+        val s = state
+        val next = if (enabled) s.disabledProviders - module else s.disabledProviders + module
+        if (next == s.disabledProviders) return
+        state = s.copy(disabledProviders = next)
+        prefs?.edit()?.putStringSet(KEY_DISABLED_PROVIDERS, HashSet(next))?.apply()
+        version++
+    }
 
     @Synchronized
     fun saveFhx(user: String?, password: String?) {

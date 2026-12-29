@@ -11,6 +11,7 @@ import com.clearotttv.tv.provider.ChongqingProvider
 import com.clearotttv.tv.provider.Diagnostics
 import com.clearotttv.tv.provider.ChannelCatalog
 import com.clearotttv.tv.provider.CredentialService
+import com.clearotttv.tv.provider.CredentialStore
 import com.clearotttv.tv.provider.CsstProvider
 import com.clearotttv.tv.provider.CztvProvider
 import com.clearotttv.tv.provider.DalianProvider
@@ -228,6 +229,7 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
         val module = parts[1].lowercase()
         val action = parts[2].lowercase()
         val provider = providers[module] ?: throw ApiError(404, "unknown module")
+        if (!CredentialStore.isProviderEnabled(module)) throw ApiError(403, "provider disabled")
 
         if (module == "migu" && action == "info") {
             val json = (provider as MiguProvider).getInfo(params["vodId"])

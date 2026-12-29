@@ -318,20 +318,58 @@ object ChannelCatalog {
         "凤凰" to "香港", "台湾" to "台湾", "澳门" to "澳门",
     ).sortedByDescending { it.first.length }
 
-    private data class CachedEntries(val version: Int, val list: List<Entry>)
+    /** 提供商启停对话框用：模块、显示名与电视/广播频道统计 */
+    data class ProviderInfo(
+        val module: String,
+        val label: String,
+        val totalCount: Int,
+        val tvCount: Int,
+        val radioCount: Int,
+    )
+
+    private data class CachedEntries(val version: Int, val all: List<Entry>, val enabled: List<Entry>)
 
     @Volatile
     private var entriesCache: CachedEntries? = null
 
-    /** 凭据变化（CredentialStore.version 递增）后重建频道目录，使中国广电频道随配置启停 */
+    /** 凭据或提供商启停变化（CredentialStore.version 递增）后重建频道目录 */
     @Synchronized
     private fun currentEntries(): List<Entry> {
         val version = CredentialStore.version
         val cached = entriesCache
-        if (cached != null && cached.version == version) return cached.list
-        val built = buildEntries()
-        entriesCache = CachedEntries(version, built)
-        return built
+        if (cached != null && cached.version == version) return cached.enabled
+        val all = buildEntries()
+        val enabled = all.filter { CredentialStore.isProviderEnabled(it.module) }
+        entriesCache = CachedEntries(version, all, enabled)
+        return enabled
+    }
+
+    /** 列出所有提供商（含已禁用）及其频道数，供「提供商启停」界面展示 */
+    @Synchronized
+    fun providerSummaries(): List<ProviderInfo> {
+        val version = CredentialStore.version
+        val cached = entriesCache
+        val all = if (cached != null && cached.version == version) {
+            cached.all
+        } else {
+            val built = buildEntries()
+            entriesCache = CachedEntries(
+                version, built, built.filter { CredentialStore.isProviderEnabled(it.module) },
+            )
+            built
+        }
+        val grouped = LinkedHashMap<String, MutableList<Entry>>()
+        for (e in all) grouped.getOrPut(e.module) { ArrayList() }.add(e)
+        return MODULE_PRIORITY.mapNotNull { module ->
+            val list = grouped[module] ?: return@mapNotNull null
+            ProviderInfo(
+                module = module,
+                label = list.first().providerGroup,
+                totalCount = list.size,
+                tvCount = list.count { !it.isRadio },
+                radioCount = list.count { it.isRadio },
+            )
+        }
     }
 
     private fun buildEntries(): List<Entry> {

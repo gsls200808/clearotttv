@@ -15,6 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.AdapterView
@@ -27,6 +28,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.clearotttv.tv.BuildConfig
 import com.clearotttv.tv.api.ApiForegroundService
+import com.clearotttv.tv.provider.ChannelCatalog
 import com.clearotttv.tv.provider.CredentialStore
 import com.clearotttv.tv.provider.Diagnostics
 import com.clearotttv.tv.provider.X5Runtime
@@ -42,9 +44,12 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
     var mediaInfoProvider: (() -> String)? = null
     var modeLabelProvider: (() -> String)? = null
     var onSwitchMode: (() -> Unit)? = null
+    var onProviderChanged: (() -> Unit)? = null
 
-    private val items = arrayOf("诊断功能", "凭据管理", "WebView 诊断", "系统信息", "媒体信息", "电视/广播切换", "关于", "关闭菜单")
-    private val modeItemIndex = 5
+    private val items = arrayOf(
+        "诊断功能", "凭据管理", "提供商启停", "WebView 诊断", "系统信息", "媒体信息", "电视/广播切换", "关于", "关闭菜单",
+    )
+    private val modeItemIndex = 6
     private var selectedItem = 0
     private var showingAbout = false
     private val handler = Handler(Looper.getMainLooper())
@@ -142,12 +147,13 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
                 when (position) {
                     0 -> runDiagnosis()
                     1 -> showCredentialDialog()
-                    2 -> runWebViewDiagnosis()
-                    3 -> showInfo(Diagnostics.systemInfo(context))
-                    4 -> showInfo(mediaInfoProvider?.invoke() ?: "暂无媒体信息")
-                    5 -> onSwitchMode?.invoke()
-                    6 -> showAbout()
-                    7 -> onClose?.invoke()
+                    2 -> showProviderToggleDialog()
+                    3 -> runWebViewDiagnosis()
+                    4 -> showInfo(Diagnostics.systemInfo(context))
+                    5 -> showInfo(mediaInfoProvider?.invoke() ?: "暂无媒体信息")
+                    6 -> onSwitchMode?.invoke()
+                    7 -> showAbout()
+                    8 -> onClose?.invoke()
                 }
             }
         }
@@ -302,6 +308,131 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
         )
         dialog.show()
         closeButton.requestFocus()
+    }
+
+    /** 提供商启停：电视遥控器上下选行、OK 切换启用禁用、返回键关闭 */
+    private fun showProviderToggleDialog() {
+        CredentialStore.init(context)
+        val providers = ChannelCatalog.providerSummaries()
+        var selected = 0
+        val dialog = Dialog(context)
+
+        fun row(info: ChannelCatalog.ProviderInfo?, focused: Boolean): View {
+            val enabled = info == null || CredentialStore.isProviderEnabled(info.module)
+            val row = LinearLayout(context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), dp(9), dp(10), dp(9))
+                background = roundBg(if (focused) 0x663B82F6 else 0x22FFFFFF, 6)
+            }
+            val name = TextView(context).apply {
+                text = info?.label ?: "提供商"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                setTextColor(if (focused) Color.WHITE else 0xFFE5E7EB.toInt())
+            }
+            row.addView(name, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f))
+            val counts = TextView(context).apply {
+                text = if (info == null) "总数 / 电视 / 广播" else "${info.totalCount} / ${info.tvCount} / ${info.radioCount}"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setTextColor(0xFF93C5FD.toInt())
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+            row.addView(counts, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f))
+            val status = TextView(context).apply {
+                text = if (info == null) "状态" else if (enabled) "启用" else "禁用"
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                setTextColor(if (info == null) 0xFF9CA3AF.toInt() else if (enabled) 0xFF86EFAC.toInt() else 0xFFFCA5A5.toInt())
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+            row.addView(status, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.6f))
+            return row
+        }
+
+        val title = TextView(context).apply {
+            text = "提供商启停"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+            setTextColor(Color.WHITE)
+            setPadding(0, 0, 0, dp(6))
+        }
+        val hint = TextView(context).apply {
+            text = "上下键选择 · OK 键启用/禁用 · 返回键关闭（共 ${providers.size} 个提供商）"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextColor(0xFF9CA3AF.toInt())
+            setPadding(0, 0, 0, dp(8))
+        }
+        val list = ListView(context).apply {
+            divider = ColorDrawable(0x22FFFFFF)
+            dividerHeight = 1
+            selector = ColorDrawable(Color.TRANSPARENT)
+            isFocusable = true
+            isFocusableInTouchMode = true
+            val adapter = object : BaseAdapter() {
+                override fun getCount(): Int = providers.size
+                override fun getItem(position: Int): ChannelCatalog.ProviderInfo = providers[position]
+                override fun getItemId(position: Int): Long = position.toLong()
+                override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View =
+                    row(providers[position], position == selected)
+            }
+            this.adapter = adapter
+            onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                    if (position == selected) return
+                    selected = position
+                    adapter.notifyDataSetChanged()
+                }
+                override fun onNothingSelected(parent: AdapterView<*>?) {}
+            }
+            setOnItemClickListener { _, _, position, _ ->
+                val info = providers[position]
+                CredentialStore.setProviderEnabled(info.module, !CredentialStore.isProviderEnabled(info.module))
+                onProviderChanged?.invoke()
+                selected = position
+                adapter.notifyDataSetChanged()
+                setSelection(position)
+            }
+            setOnKeyListener { _, keyCode, event ->
+                if (event.action == KeyEvent.ACTION_DOWN &&
+                    (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) &&
+                    selectedItemPosition in providers.indices
+                ) {
+                    val pos = selectedItemPosition
+                    performItemClick(getChildAt(pos - firstVisiblePosition), pos, adapter.getItemId(pos))
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+        val closeButton = Button(context).apply {
+            text = "关闭"
+            isFocusable = true
+            setOnClickListener { dialog.dismiss() }
+        }
+        val root = LinearLayout(context).apply {
+            orientation = VERTICAL
+            setBackgroundColor(0xFF111827.toInt())
+            setPadding(dp(18), dp(16), dp(18), dp(14))
+            addView(title, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(hint, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(row(null, false), LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+            addView(list, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f).apply { topMargin = dp(4) })
+            addView(
+                closeButton,
+                LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    gravity = Gravity.END
+                    topMargin = dp(10)
+                },
+            )
+        }
+        dialog.setContentView(root)
+        dialog.setCanceledOnTouchOutside(false)
+        dialog.window?.setLayout(
+            minOf(dp(720), resources.displayMetrics.widthPixels * 4 / 5),
+            minOf(dp(640), resources.displayMetrics.heightPixels * 3 / 4),
+        )
+        dialog.show()
+        list.requestFocus()
+        list.setSelection(0)
     }
 
     private fun runDiagnosis() {
