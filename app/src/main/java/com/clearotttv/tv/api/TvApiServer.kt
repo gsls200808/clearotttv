@@ -31,6 +31,7 @@ import com.clearotttv.tv.provider.MiguProvider
 import com.clearotttv.tv.provider.NmtvProvider
 import com.clearotttv.tv.provider.PlaylistResult
 import com.clearotttv.tv.provider.QtvProvider
+import com.clearotttv.tv.provider.ShanxiProvider
 import com.clearotttv.tv.provider.SichuanCitiesProvider
 import com.clearotttv.tv.provider.SztvProvider
 import com.clearotttv.tv.provider.TianjinProvider
@@ -39,6 +40,7 @@ import com.clearotttv.tv.provider.TvProvider
 import com.clearotttv.tv.provider.XhncProvider
 import com.clearotttv.tv.provider.XuexiProvider
 import com.clearotttv.tv.provider.YspProvider
+import com.clearotttv.tv.provider.YunnanProvider
 import fi.iki.elonen.NanoHTTPD
 import java.io.ByteArrayInputStream
 import org.json.JSONObject
@@ -88,6 +90,8 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
             SichuanCitiesProvider(),
             GzstvProvider(),
             GansuProvider(),
+            YunnanProvider(),
+            ShanxiProvider(),
         ).associateBy { it.module }
     }
 
