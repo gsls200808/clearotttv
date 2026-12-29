@@ -5,6 +5,8 @@ import com.clearotttv.tv.provider.ApiError
 import com.clearotttv.tv.provider.BtimeProvider
 import com.clearotttv.tv.provider.CbnProvider
 import com.clearotttv.tv.provider.CctvProvider
+import com.clearotttv.tv.provider.ChengduProvider
+import com.clearotttv.tv.provider.ChongqingProvider
 import com.clearotttv.tv.provider.Diagnostics
 import com.clearotttv.tv.provider.ChannelCatalog
 import com.clearotttv.tv.provider.CredentialService
@@ -27,6 +29,7 @@ import com.clearotttv.tv.provider.MiguProvider
 import com.clearotttv.tv.provider.NmtvProvider
 import com.clearotttv.tv.provider.PlaylistResult
 import com.clearotttv.tv.provider.QtvProvider
+import com.clearotttv.tv.provider.SichuanCitiesProvider
 import com.clearotttv.tv.provider.SztvProvider
 import com.clearotttv.tv.provider.TianjinProvider
 import com.clearotttv.tv.provider.TianyiProvider
@@ -78,6 +81,9 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
             GdtvProvider(),
             YspProvider(),
             AdyProvider(),
+            ChongqingProvider(),
+            ChengduProvider(),
+            SichuanCitiesProvider(),
         ).associateBy { it.module }
     }
 

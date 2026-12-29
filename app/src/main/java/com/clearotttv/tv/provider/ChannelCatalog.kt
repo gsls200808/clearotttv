@@ -61,6 +61,7 @@ object ChannelCatalog {
     private val MODULE_PRIORITY = listOf(
         "cctv", "cbn", "csst", "btime", "tianyi", "migu", "ysp", "xuexi", "gdtv", "jstv", "cztv", "jxntv", "fjtv",
         "sztv", "kankan", "hn", "fhx", "xhnc", "hndj", "qtv", "tianjin", "hlj", "jlntv", "nmtv", "liaoning", "dalian", "ady",
+        "chongqing", "chengdu", "sichuan-cities",
     )
 
     // 各源默认质量（按实际播放分片抽样实测），同频道名时高分辨率/高码率来源排前面
@@ -82,6 +83,9 @@ object ChannelCatalog {
         "hlj" to Quality(1920, 1080, 2700),
         "jlntv" to Quality(720, 576, 400),
         "nmtv" to Quality(1920, 1080, 2200),
+        "chongqing" to Quality(1280, 720, 1600),
+        "chengdu" to Quality(1280, 720, 1500),
+        "sichuan-cities" to Quality(1280, 720, 1200),
         "liaoning" to Quality(1280, 720, 1500),
         "dalian" to Quality(1280, 720, 1200),
         "jxntv" to Quality(1280, 720, 900),
@@ -231,6 +235,7 @@ object ChannelCatalog {
         "tianjin:天津卫视" to "天津卫视 4K",
         "csst:黑龙江农业・科教频道" to "黑龙江农业科教",
         "nmtv:内蒙古蒙古语卫视" to "内蒙古蒙语卫视",
+        "chongqing:CQTV新闻" to "重庆新闻",
     )
     private val KEEP_SUFFIX = setOf("梨园频道", "书画频道", "戏曲频道")
 
@@ -244,6 +249,10 @@ object ChannelCatalog {
         "沈阳", "大连", "大庆", "淄博", "阜阳", "濮阳", "襄阳", "随州", "黄石", "长沙", "岳阳", "株洲",
         "淮安", "南京", "盐城", "泰州", "连云港", "宿迁", "徐州", "南通", "镇江",
         "深圳", "青岛", "漳州", "柳州", "玉林", "阿克苏", "儋州",
+        "成都", "简阳", "彭州", "青白江", "蒲江", "大邑", "金堂", "邛崃", "郫都", "双流", "温江", "新都",
+        "成华", "武侯", "金牛", "青羊", "锦江", "高新",
+        "绵阳", "泸州", "遂宁", "内江", "达州", "巴中", "甘孜", "阿坝", "广元", "宜宾", "凉山", "雅安",
+        "乐山", "眉山", "资阳", "德阳", "攀枝花", "南充",
     )
 
     private val PAID_KEYWORDS = listOf(
@@ -335,6 +344,9 @@ object ChannelCatalog {
         all.addAll(LiaoningProvider.CHANNELS)
         all.addAll(DalianProvider.CHANNELS)
         all.addAll(AdyProvider.CHANNELS)
+        all.addAll(ChongqingProvider.CHANNELS)
+        all.addAll(ChengduProvider.TV_CHANNELS)
+        all.addAll(SichuanCitiesProvider.TV_CHANNELS)
 
         return all.map { ch ->
             val (canonical, epg) = normalize(ch.module, ch.name)
@@ -504,6 +516,8 @@ object ChannelCatalog {
             "jlntv" -> return "吉林"
             "nmtv" -> return "内蒙古"
             "liaoning", "dalian" -> return "辽宁"
+            "chongqing" -> return "重庆"
+            "chengdu", "sichuan-cities" -> return "四川"
             "fhx" -> return "香港"
         }
         for ((kw, p) in PROVINCE_KEYWORDS) if (name.contains(kw)) return p
