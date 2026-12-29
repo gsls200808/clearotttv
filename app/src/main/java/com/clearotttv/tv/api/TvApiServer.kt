@@ -31,6 +31,8 @@ import com.clearotttv.tv.provider.MiguProvider
 import com.clearotttv.tv.provider.NmtvProvider
 import com.clearotttv.tv.provider.PlaylistResult
 import com.clearotttv.tv.provider.QtvProvider
+import com.clearotttv.tv.provider.QinghaiProvider
+import com.clearotttv.tv.provider.ShaanxiProvider
 import com.clearotttv.tv.provider.ShanxiProvider
 import com.clearotttv.tv.provider.SichuanCitiesProvider
 import com.clearotttv.tv.provider.SztvProvider
@@ -92,6 +94,8 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
             GansuProvider(),
             YunnanProvider(),
             ShanxiProvider(),
+            ShaanxiProvider(),
+            QinghaiProvider(),
         ).associateBy { it.module }
     }
 
