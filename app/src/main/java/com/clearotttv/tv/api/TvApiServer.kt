@@ -101,6 +101,7 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
             QinghaiProvider(),
             AnhuiProvider(),
             XinjiangProvider(),
+            XizangProvider(),
         ).associateBy { it.module }
     }
 
