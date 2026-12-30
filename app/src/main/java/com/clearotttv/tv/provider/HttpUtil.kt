@@ -42,7 +42,7 @@ object HttpUtil {
     /** 仅中国广电域名使用：内置 CFCA 证书链，兼容老电视缺失根证书 */
     internal val cbnTlsFactory: SSLSocketFactory by lazy { wrapFactory(CbnTrust.socketFactory) }
 
-    /** 仅重庆、西藏域名使用：系统校验失败时按官方域名兜底，不内置 CA */
+    /** 仅重庆、西藏、广西、海南、河北、山东域名使用：系统校验失败时按官方域名兜底，不内置 CA */
     internal val fallbackTlsFactory: SSLSocketFactory by lazy { wrapFactory(HostFallbackTrust.socketFactory) }
 
     /** 仅上游证书已过期等兼容场景使用：不校验服务端证书（对应 NestJS insecureTls） */
@@ -112,7 +112,13 @@ object HttpUtil {
         host.equals("cbg.cn", ignoreCase = true) ||
             host.endsWith(".cbg.cn", ignoreCase = true) ||
             host.endsWith(".vtibet.cn", ignoreCase = true) ||
-            host.endsWith(".zzxwcm.cn", ignoreCase = true) -> fallbackTlsFactory
+            host.endsWith(".zzxwcm.cn", ignoreCase = true) ||
+            host.endsWith(".gxtv.cn", ignoreCase = true) ||
+            host.endsWith(".liangtv.cn", ignoreCase = true) ||
+            host.endsWith(".hnntv.cn", ignoreCase = true) ||
+            host.endsWith(".pull.hebtv.com", ignoreCase = true) ||
+            host.endsWith(".litenews.cn", ignoreCase = true) ||
+            host.endsWith(".iqilu.com", ignoreCase = true) -> fallbackTlsFactory
 
         else -> tlsFactory
     }
