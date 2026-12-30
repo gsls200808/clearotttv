@@ -24,6 +24,7 @@ import com.clearotttv.tv.provider.GzstvProvider
 import com.clearotttv.tv.provider.HainanProvider
 import com.clearotttv.tv.provider.HebeiProvider
 import com.clearotttv.tv.provider.HeilongjiangProvider
+import com.clearotttv.tv.provider.HubeiProvider
 import com.clearotttv.tv.provider.HndjForbiddenException
 import com.clearotttv.tv.provider.HndjProvider
 import com.clearotttv.tv.provider.HnProvider
@@ -111,6 +112,7 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
             HainanProvider(),
             HebeiProvider(),
             ShandongProvider(),
+            HubeiProvider(),
         ).associateBy { it.module }
     }
 

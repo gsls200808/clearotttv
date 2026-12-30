@@ -118,7 +118,8 @@ object HttpUtil {
             host.endsWith(".hnntv.cn", ignoreCase = true) ||
             host.endsWith(".pull.hebtv.com", ignoreCase = true) ||
             host.endsWith(".litenews.cn", ignoreCase = true) ||
-            host.endsWith(".iqilu.com", ignoreCase = true) -> fallbackTlsFactory
+            host.endsWith(".iqilu.com", ignoreCase = true) ||
+            host.endsWith(".cjyun.org.cn", ignoreCase = true) -> fallbackTlsFactory
 
         else -> tlsFactory
     }

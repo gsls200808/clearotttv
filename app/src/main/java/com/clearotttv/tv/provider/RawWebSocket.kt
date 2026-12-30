@@ -156,6 +156,8 @@ class RawWebSocket(
         }
     }
 
+    fun isOpen(): Boolean = !closed && socket != null
+
     fun sendText(text: String) {
         sendFrame(0x1, text.toByteArray(Charsets.UTF_8))
     }

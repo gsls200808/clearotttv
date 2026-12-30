@@ -25,7 +25,7 @@ internal object HostFallbackTrust {
     private val ALLOWED_SAN = listOf(
         "*.cbg.cn", "*.vtibet.cn", "pili-live-hls-zdzz-tv.zzxwcm.cn",
         "*.gxtv.cn", "*.liangtv.cn", "*.hnntv.cn", "*.pull.hebtv.com",
-        "*.litenews.cn", "*.iqilu.com",
+        "*.litenews.cn", "*.iqilu.com", "*.cjyun.org.cn",
     )
 
     val socketFactory: SSLSocketFactory by lazy {
