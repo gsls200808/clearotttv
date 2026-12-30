@@ -8,6 +8,7 @@ import com.clearotttv.tv.provider.CbnProvider
 import com.clearotttv.tv.provider.CctvProvider
 import com.clearotttv.tv.provider.ChengduProvider
 import com.clearotttv.tv.provider.ChongqingProvider
+import com.clearotttv.tv.provider.CitytvProvider
 import com.clearotttv.tv.provider.Diagnostics
 import com.clearotttv.tv.provider.ChannelCatalog
 import com.clearotttv.tv.provider.CredentialService
@@ -113,6 +114,8 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
             HebeiProvider(),
             ShandongProvider(),
             HubeiProvider(),
+            CitytvProvider("gz"), CitytvProvider("hz"), CitytvProvider("nc"),
+            CitytvProvider("xa"), CitytvProvider("sjz"), CitytvProvider("nb"),
         ).associateBy { it.module }
     }
 

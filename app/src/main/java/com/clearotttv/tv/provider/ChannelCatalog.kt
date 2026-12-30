@@ -63,6 +63,7 @@ object ChannelCatalog {
         "sztv", "kankan", "hn", "fhx", "xhnc", "hndj", "qtv", "tianjin", "hlj", "jlntv", "nmtv", "liaoning", "dalian", "ady",
         "chongqing", "chengdu", "sichuan-cities", "gzstv", "gansu", "yunnan", "shanxi", "shaanxi", "qinghai",
         "anhui", "xinjiang", "xizang", "guangxi", "hainan", "hebei", "shandong", "hubei",
+        "gz", "hz", "nc", "xa", "sjz", "nb",
     )
 
     // 各源默认质量（按实际播放分片抽样实测），同频道名时高分辨率/高码率来源排前面
@@ -101,6 +102,12 @@ object ChannelCatalog {
         "hebei" to Quality(1280, 720, 1800),
         "shandong" to Quality(1280, 720, 2000),
         "hubei" to Quality(1280, 720, 2000),
+        "gz" to Quality(1280, 720, 1800),
+        "hz" to Quality(1280, 720, 1800),
+        "nc" to Quality(1280, 720, 1400),
+        "xa" to Quality(1280, 720, 1400),
+        "sjz" to Quality(1280, 720, 1400),
+        "nb" to Quality(1280, 720, 1400),
         "liaoning" to Quality(1280, 720, 1500),
         "dalian" to Quality(1280, 720, 1200),
         "jxntv" to Quality(1280, 720, 900),
@@ -424,6 +431,7 @@ object ChannelCatalog {
         all.addAll(HebeiProvider.CHANNELS)
         all.addAll(ShandongProvider.CHANNELS)
         all.addAll(HubeiProvider.CHANNELS)
+        all.addAll(CitytvProvider.TV_CHANNELS)
 
         val entries = all.map { ch ->
             val (canonical, epg) = normalize(ch.module, ch.name)

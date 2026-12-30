@@ -120,7 +120,16 @@ class HlsProxy(
                 continue
             }
             if (line.startsWith("#")) {
-                sb.append(line).append('\n')
+                val rewritten = Regex("URI=\"([^\"]+)\"").replace(line) { m ->
+                    val uri = m.groupValues[1]
+                    if (uri.startsWith("data:", ignoreCase = true)) m.value
+                    else try {
+                        "URI=\"${segUrl(base, validateUrl(HttpUtil.resolveUrl(baseUrl, uri)))}\""
+                    } catch (e: Exception) {
+                        m.value
+                    }
+                }
+                sb.append(rewritten).append('\n')
                 continue
             }
             try {
