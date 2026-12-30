@@ -329,7 +329,7 @@ class XinjiangProvider : TvProvider {
                 lastError = e
             }
         }
-        throw lastError ?: RuntimeException("$name当前没有可用的直播源")
+        throw lastError ?: RuntimeException("${name}当前没有可用的直播源")
     }
 
     override fun getPlaylist(baseUrl: String, params: Map<String, String>): PlaylistResult {
