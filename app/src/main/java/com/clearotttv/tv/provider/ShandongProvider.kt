@@ -97,7 +97,7 @@ class ShandongProvider : TvProvider {
 
     private val proxy = HlsProxy(
         module,
-        ::validateUrl,
+        { validateUrl(it) },
         insecureHosts = {
             it == "tstreamlive302.iqilu.com" ||
                 it == "streamlive302.iqilu.com" ||
@@ -182,7 +182,7 @@ class ShandongProvider : TvProvider {
     override fun getPlaylist(baseUrl: String, params: Map<String, String>): PlaylistResult {
         val vodId = params["vodId"].orEmpty()
         if (CHANNELS.none { it.vodId == vodId }) throw ApiError(403, "山东频道不存在")
-        return proxy.getPlaylist(baseUrl, vodId) { resolve(vodId) }
+        return proxy.getPlaylist(baseUrl, vodId, resolve = { resolve(vodId) })
     }
 
     override fun getSegment(params: Map<String, String>, range: String?): SegmentResult =

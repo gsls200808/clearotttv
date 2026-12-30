@@ -19,7 +19,10 @@ import com.clearotttv.tv.provider.FhxProvider
 import com.clearotttv.tv.provider.FjtvProvider
 import com.clearotttv.tv.provider.GansuProvider
 import com.clearotttv.tv.provider.GdtvProvider
+import com.clearotttv.tv.provider.GuangxiProvider
 import com.clearotttv.tv.provider.GzstvProvider
+import com.clearotttv.tv.provider.HainanProvider
+import com.clearotttv.tv.provider.HebeiProvider
 import com.clearotttv.tv.provider.HeilongjiangProvider
 import com.clearotttv.tv.provider.HndjForbiddenException
 import com.clearotttv.tv.provider.HndjProvider
@@ -35,6 +38,7 @@ import com.clearotttv.tv.provider.PlaylistResult
 import com.clearotttv.tv.provider.QtvProvider
 import com.clearotttv.tv.provider.QinghaiProvider
 import com.clearotttv.tv.provider.ShaanxiProvider
+import com.clearotttv.tv.provider.ShandongProvider
 import com.clearotttv.tv.provider.ShanxiProvider
 import com.clearotttv.tv.provider.SichuanCitiesProvider
 import com.clearotttv.tv.provider.SztvProvider
@@ -43,6 +47,7 @@ import com.clearotttv.tv.provider.TianyiProvider
 import com.clearotttv.tv.provider.TvProvider
 import com.clearotttv.tv.provider.XhncProvider
 import com.clearotttv.tv.provider.XinjiangProvider
+import com.clearotttv.tv.provider.XizangProvider
 import com.clearotttv.tv.provider.XuexiProvider
 import com.clearotttv.tv.provider.YspProvider
 import com.clearotttv.tv.provider.YunnanProvider

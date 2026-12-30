@@ -102,7 +102,7 @@ class HlsProxy(
                 continue
             }
             val key = keyOf?.invoke(abs) ?: abs
-            items.add(ManifestItem(key, duration, validateUrl(abs)))
+            items.add(ManifestItem(key, validateUrl(abs), duration))
             duration = 0.0
         }
         return ParsedManifest(items, targetDuration, variantUrl)

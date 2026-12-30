@@ -66,7 +66,7 @@ class HebeiProvider : TvProvider {
 
     override val module: String = "hebei"
 
-    private val proxy = HlsProxy(module, ::validateUrl, upstreamHeaders = { MEDIA_HEADERS })
+    private val proxy = HlsProxy(module, { validateUrl(it) }, upstreamHeaders = { MEDIA_HEADERS })
 
     override fun getPlaylist(baseUrl: String, params: Map<String, String>): PlaylistResult =
         proxy.getPlaylist(baseUrl, params["vodId"].orEmpty(), { signedUrl(params["vodId"].orEmpty()) })

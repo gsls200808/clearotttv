@@ -63,7 +63,7 @@ class GuangxiProvider : TvProvider {
 
     override val module: String = "guangxi"
 
-    private val proxy = HlsProxy(module, ::validateUrl, upstreamHeaders = { MEDIA_HEADERS })
+    private val proxy = HlsProxy(module, { validateUrl(it) }, upstreamHeaders = { MEDIA_HEADERS })
     private val apiCache = ConcurrentHashMap<String, Pair<String, Long>>()
     @Volatile
     private var apiNextFetch = 0L
@@ -107,7 +107,7 @@ class GuangxiProvider : TvProvider {
     override fun getPlaylist(baseUrl: String, params: Map<String, String>): PlaylistResult {
         val vodId = params["vodId"].orEmpty()
         if (CHANNELS.none { it.vodId == vodId }) throw ApiError(403, "广西频道不存在")
-        return proxy.getPlaylist(baseUrl, vodId) { resolve(vodId) }
+        return proxy.getPlaylist(baseUrl, vodId, resolve = { resolve(vodId) })
     }
 
     override fun getSegment(params: Map<String, String>, range: String?): SegmentResult =
