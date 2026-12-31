@@ -30,11 +30,17 @@ class HlsProxy(
             headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
     }
 
-    data class ManifestItem(val key: String, val url: String, val duration: Double)
+    data class ManifestItem(
+        val key: String,
+        val url: String,
+        val duration: Double,
+        val programDateTime: String? = null,
+    )
     data class ParsedManifest(
         val items: List<ManifestItem>,
         val targetDuration: Int,
         val variantUrl: String? = null,
+        val mediaSequence: Int? = null,
     )
 
     private class PlaylistState {
@@ -75,11 +81,21 @@ class HlsProxy(
         var targetDuration = 0
         var expectVariant = false
         var variantUrl: String? = null
+        var mediaSequence: Int? = null
+        var pendingPdt: String? = null
         for (rawLine in text.split(Regex("\r?\n"))) {
             val line = rawLine.trim()
             if (line.isEmpty()) continue
             if (line.startsWith("#EXT-X-TARGETDURATION:")) {
                 targetDuration = line.substringAfter(':').trim().toDoubleOrNull()?.toInt() ?: targetDuration
+                continue
+            }
+            if (line.startsWith("#EXT-X-MEDIA-SEQUENCE:")) {
+                mediaSequence = line.substringAfter(':').trim().toIntOrNull() ?: mediaSequence
+                continue
+            }
+            if (line.startsWith("#EXT-X-PROGRAM-DATE-TIME:")) {
+                pendingPdt = line.substringAfter(':').trim()
                 continue
             }
             if (line.startsWith("#EXTINF:")) {
@@ -102,10 +118,11 @@ class HlsProxy(
                 continue
             }
             val key = keyOf?.invoke(abs) ?: abs
-            items.add(ManifestItem(key, validateUrl(abs), duration))
+            items.add(ManifestItem(key, validateUrl(abs), duration, pendingPdt))
+            pendingPdt = null
             duration = 0.0
         }
-        return ParsedManifest(items, targetDuration, variantUrl)
+        return ParsedManifest(items, targetDuration, variantUrl, mediaSequence)
     }
 
     private fun segUrl(base: String, absolute: String): String =
@@ -178,22 +195,32 @@ class HlsProxy(
             if (parsed.items.isEmpty()) throw RuntimeException("上游播放列表为空")
             val items = parsed.items.takeLast(maxWindow)
             val keys = items.map { it.key }
+            // 求「新清单前缀 = 旧清单后缀」的最大重叠数，上游缺失 MEDIA-SEQUENCE 时用于推算
             var overlap = 0
-            if (state != null) {
-                while (overlap < keys.size && overlap < state.keys.size &&
-                    keys[overlap] == state.keys[state.keys.size - overlap - 1]
-                ) {
-                    overlap++
+            if (state != null && state.keys.isNotEmpty()) {
+                val oldLen = state.keys.size
+                val maxOverlap = Math.min(keys.size, oldLen)
+                for (k in maxOverlap downTo 1) {
+                    if (keys.take(k) == state.keys.subList(oldLen - k, oldLen)) {
+                        overlap = k
+                        break
+                    }
                 }
             }
-            val startSeq = if (state != null) Math.max(1, state.seq - overlap + 1) else Math.max(1, items.size)
+            val startSeq = parsed.mediaSequence
+                ?: if (state != null) Math.max(1, state.seq - overlap + 1) else Math.max(1, items.size)
             val endSeq = startSeq + items.size - 1
-            val targetDuration = Math.max(2, Math.ceil(parsed.targetDuration.toDouble()).toInt())
+            val maxDuration = items.maxOfOrNull { it.duration } ?: 0.0
+            val targetDuration = maxOf(2, Math.ceil(parsed.targetDuration.toDouble()).toInt(),
+                Math.ceil(maxDuration).toInt())
             val sb = StringBuilder()
             sb.append("#EXTM3U\n#EXT-X-VERSION:3\n")
             sb.append("#EXT-X-MEDIA-SEQUENCE:").append(startSeq).append('\n')
             sb.append("#EXT-X-TARGETDURATION:").append(targetDuration).append('\n')
             for (item in items) {
+                if (!item.programDateTime.isNullOrEmpty()) {
+                    sb.append("#EXT-X-PROGRAM-DATE-TIME:").append(item.programDateTime).append('\n')
+                }
                 sb.append("#EXTINF:").append(String.format(java.util.Locale.US, "%.3f", item.duration)).append(",\n")
                 sb.append(segUrl(base, item.url)).append('\n')
             }

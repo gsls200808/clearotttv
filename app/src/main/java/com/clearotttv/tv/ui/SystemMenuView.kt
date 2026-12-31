@@ -310,15 +310,39 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
         closeButton.requestFocus()
     }
 
-    /** 提供商启停：电视遥控器上下选行、OK 切换启用禁用、返回键关闭 */
+    /** 提供商启停：上下选行、OK 切换启用禁用或进入「市区县」二级、返回键回上一级/关闭 */
     private fun showProviderToggleDialog() {
         CredentialStore.init(context)
-        val providers = ChannelCatalog.providerSummaries()
+        val all = ChannelCatalog.providerSummaries()
+        val cityItems = all.filter { it.city }
+        val cityParent = ChannelCatalog.ProviderInfo(
+            module = "",
+            label = ChannelCatalog.CITY_PROVIDER_PARENT,
+            totalCount = cityItems.sumOf { it.totalCount },
+            tvCount = cityItems.sumOf { it.tvCount },
+            radioCount = cityItems.sumOf { it.radioCount },
+        )
+        val rootItems = all.filter { !it.city } + cityParent
+        var inCity = false
         var selected = 0
         val dialog = Dialog(context)
 
+        fun items(): List<ChannelCatalog.ProviderInfo> = if (inCity) cityItems else rootItems
+
+        fun statusText(info: ChannelCatalog.ProviderInfo): String {
+            if (!inCity && info.module.isEmpty()) {
+                val enabledCount = cityItems.count { CredentialStore.isProviderEnabled(it.module) }
+                return when (enabledCount) {
+                    0 -> "禁用"
+                    cityItems.size -> "启用"
+                    else -> "部分"
+                }
+            }
+            return if (CredentialStore.isProviderEnabled(info.module)) "启用" else "禁用"
+        }
+
         fun row(info: ChannelCatalog.ProviderInfo?, focused: Boolean): View {
-            val enabled = info == null || CredentialStore.isProviderEnabled(info.module)
+            val status = info?.let { statusText(it) }
             val row = LinearLayout(context).apply {
                 orientation = HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -332,33 +356,48 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
             }
             row.addView(name, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f))
             val counts = TextView(context).apply {
-                text = if (info == null) "总数 / 电视 / 广播" else "${info.totalCount} / ${info.tvCount} / ${info.radioCount}"
+                text = if (info == null) {
+                    "总数 / 电视 / 广播"
+                } else {
+                    "${info.totalCount} / ${info.tvCount} / ${info.radioCount}"
+                }
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setTextColor(0xFF93C5FD.toInt())
                 gravity = Gravity.CENTER_HORIZONTAL
             }
             row.addView(counts, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.2f))
-            val status = TextView(context).apply {
-                text = if (info == null) "状态" else if (enabled) "启用" else "禁用"
+            val statusView = TextView(context).apply {
+                text = status ?: "状态"
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-                setTextColor(if (info == null) 0xFF9CA3AF.toInt() else if (enabled) 0xFF86EFAC.toInt() else 0xFFFCA5A5.toInt())
+                setTextColor(when (status) {
+                    null -> 0xFF9CA3AF.toInt()
+                    "启用" -> 0xFF86EFAC.toInt()
+                    "禁用" -> 0xFFFCA5A5.toInt()
+                    else -> 0xFFFDE68A.toInt()
+                })
                 gravity = Gravity.CENTER_HORIZONTAL
             }
-            row.addView(status, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.6f))
+            row.addView(statusView, LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.6f))
             return row
         }
 
         val title = TextView(context).apply {
-            text = "提供商启停"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
             setTextColor(Color.WHITE)
             setPadding(0, 0, 0, dp(6))
         }
         val hint = TextView(context).apply {
-            text = "上下键选择 · OK 键启用/禁用 · 返回键关闭（共 ${providers.size} 个提供商）"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTextColor(0xFF9CA3AF.toInt())
             setPadding(0, 0, 0, dp(8))
+        }
+        var updateLevel: () -> Unit = {}
+        val listAdapter = object : BaseAdapter() {
+            override fun getCount(): Int = items().size
+            override fun getItem(position: Int): ChannelCatalog.ProviderInfo = items()[position]
+            override fun getItemId(position: Int): Long = position.toLong()
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View =
+                row(items()[position], position == selected)
         }
         val list = ListView(context).apply {
             divider = ColorDrawable(0x22FFFFFF)
@@ -366,42 +405,58 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
             selector = ColorDrawable(Color.TRANSPARENT)
             isFocusable = true
             isFocusableInTouchMode = true
-            val adapter = object : BaseAdapter() {
-                override fun getCount(): Int = providers.size
-                override fun getItem(position: Int): ChannelCatalog.ProviderInfo = providers[position]
-                override fun getItemId(position: Int): Long = position.toLong()
-                override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View =
-                    row(providers[position], position == selected)
-            }
-            this.adapter = adapter
+            adapter = listAdapter
             onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                 override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
                     if (position == selected) return
                     selected = position
-                    adapter.notifyDataSetChanged()
+                    listAdapter.notifyDataSetChanged()
                 }
                 override fun onNothingSelected(parent: AdapterView<*>?) {}
             }
             setOnItemClickListener { _, _, position, _ ->
-                val info = providers[position]
-                CredentialStore.setProviderEnabled(info.module, !CredentialStore.isProviderEnabled(info.module))
-                onProviderChanged?.invoke()
+                val info = items()[position]
                 selected = position
-                adapter.notifyDataSetChanged()
-                setSelection(position)
-            }
-            setOnKeyListener { _, keyCode, event ->
-                if (event.action == KeyEvent.ACTION_DOWN &&
-                    (keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) &&
-                    selectedItemPosition in providers.indices
-                ) {
-                    val pos = selectedItemPosition
-                    performItemClick(getChildAt(pos - firstVisiblePosition), pos, adapter.getItemId(pos))
-                    true
+                if (!inCity && info.module.isEmpty()) {
+                    inCity = true
+                    selected = 0
+                    updateLevel()
                 } else {
-                    false
+                    CredentialStore.setProviderEnabled(info.module, !CredentialStore.isProviderEnabled(info.module))
+                    onProviderChanged?.invoke()
+                    listAdapter.notifyDataSetChanged()
+                    setSelection(position)
                 }
             }
+            setOnKeyListener { _, keyCode, event ->
+                if (event.action == KeyEvent.ACTION_DOWN) {
+                    if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT && inCity) {
+                        inCity = false
+                        selected = rootItems.size - 1
+                        updateLevel()
+                        return@setOnKeyListener true
+                    }
+                    if ((keyCode == KeyEvent.KEYCODE_DPAD_CENTER || keyCode == KeyEvent.KEYCODE_ENTER) &&
+                        selectedItemPosition in items().indices
+                    ) {
+                        val pos = selectedItemPosition
+                        performItemClick(getChildAt(pos - firstVisiblePosition), pos, listAdapter.getItemId(pos))
+                        return@setOnKeyListener true
+                    }
+                }
+                false
+            }
+        }
+        updateLevel = {
+            title.text = if (inCity) ChannelCatalog.CITY_PROVIDER_PARENT else "提供商启停"
+            hint.text = if (inCity) {
+                "上下键选择 · OK 启用/禁用 · 返回键或左键回到上一级（共 ${cityItems.size} 个市县平台）"
+            } else {
+                "上下键选择 · OK 启用/禁用或进入市区县 · 返回键关闭（共 ${rootItems.size} 项）"
+            }
+            listAdapter.notifyDataSetChanged()
+            list.setSelection(selected)
+            list.requestFocus()
         }
         val closeButton = Button(context).apply {
             text = "关闭"
@@ -426,13 +481,22 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
         }
         dialog.setContentView(root)
         dialog.setCanceledOnTouchOutside(false)
+        dialog.setOnKeyListener { _, keyCode, event ->
+            if (keyCode == KeyEvent.KEYCODE_BACK && event.action == KeyEvent.ACTION_DOWN && inCity) {
+                inCity = false
+                selected = rootItems.size - 1
+                updateLevel()
+                true
+            } else {
+                false
+            }
+        }
         dialog.window?.setLayout(
             minOf(dp(720), resources.displayMetrics.widthPixels * 4 / 5),
             minOf(dp(640), resources.displayMetrics.heightPixels * 3 / 4),
         )
         dialog.show()
-        list.requestFocus()
-        list.setSelection(0)
+        updateLevel()
     }
 
     private fun runDiagnosis() {

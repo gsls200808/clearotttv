@@ -28,7 +28,10 @@ class GuangxiProvider : TvProvider {
         private const val API_TTL_MS = 3600000L
         private const val API_REFRESH_MS = 300000L
         private val MEDIA_PATH = Regex("^/live/[A-Za-z0-9_-]{1,64}/[A-Za-z0-9_-]{1,128}\\.(m3u8|ts)$")
+        private val LIVE_PREFIX = Regex("/live/[A-Za-z0-9_-]+/")
         private val MEDIA_HOSTS = setOf("hlscdn.liangtv.cn", "txlivecdn.liangtv.cn")
+        private const val DECRYPT_CACHE_TTL_MS = 120000L
+        private const val DECRYPT_CACHE_MAX = 40
         private val API_HEADERS = mapOf(
             "User-Agent" to HlsProxy.BROWSER_UA,
             "Content-Type" to "application/x-www-form-urlencoded; charset=UTF-8",
@@ -65,6 +68,8 @@ class GuangxiProvider : TvProvider {
 
     private val proxy = HlsProxy(module, { validateUrl(it) }, upstreamHeaders = { MEDIA_HEADERS })
     private val apiCache = ConcurrentHashMap<String, Pair<String, Long>>()
+    private val keyByPrefix = ConcurrentHashMap<String, Pair<String, String>>()
+    private val decryptCache = ConcurrentHashMap<String, Pair<ByteArray, Long>>()
     @Volatile
     private var apiNextFetch = 0L
     private val apiLock = Any()
@@ -80,15 +85,27 @@ class GuangxiProvider : TvProvider {
         val rows = data.optJSONObject("data")?.optJSONArray("rows")
             ?: throw RuntimeException("广西广电接口没有返回频道列表")
         val next = ConcurrentHashMap<String, Pair<String, Long>>()
+        val keys = ConcurrentHashMap<String, Pair<String, String>>()
         val expires = System.currentTimeMillis() + API_TTL_MS
         for (i in 0 until rows.length()) {
             val row = rows.optJSONObject(i) ?: continue
             val id = row.optString("id")
             val url = row.optString("encodeM3u8")
-            if (id.isNotEmpty() && url.isNotEmpty()) next[id] = url to expires
+            if (id.isNotEmpty() && url.isNotEmpty()) {
+                next[id] = url to expires
+                val prefix = LIVE_PREFIX.find(url)?.value
+                val customId = row.optString("encodingId").trim()
+                val contentId = row.optString("encodingKey").trim()
+                if (prefix != null && customId.isNotEmpty() && contentId.isNotEmpty()) {
+                    keys[prefix] = customId to contentId
+                }
+            }
         }
         apiCache.clear()
         apiCache.putAll(next)
+        keyByPrefix.clear()
+        keyByPrefix.putAll(keys)
+        decryptCache.clear()
         apiNextFetch = System.currentTimeMillis() + API_REFRESH_MS
     }
 
@@ -110,6 +127,37 @@ class GuangxiProvider : TvProvider {
         return proxy.getPlaylist(baseUrl, vodId, resolve = { resolve(vodId) })
     }
 
-    override fun getSegment(params: Map<String, String>, range: String?): SegmentResult =
-        proxy.getSegment(params, range)
+    private fun findCredentials(url: String): Pair<String, String>? {
+        val path = try { URL(url).path } catch (e: Exception) { return null }
+        return keyByPrefix.entries.firstOrNull { path.startsWith(it.key) }?.value
+    }
+
+    override fun getSegment(params: Map<String, String>, range: String?): SegmentResult {
+        // 始终拉取完整分片再解密，Range 在解密后的明文上裁剪，避免破坏 PES 边界
+        val data = proxy.getSegment(params, null)
+        val encoded = params["u"] ?: return SegmentRange.slice(data.body, range)
+        val url = try { HlsProxy.decodeB64Url(encoded) } catch (e: Exception) { return SegmentRange.slice(data.body, range) }
+        val credentials = findCredentials(url)
+        if (credentials == null || data.contentType.contains("mpegurl", true)) {
+            return SegmentRange.slice(data.body, range)
+        }
+        val now = System.currentTimeMillis()
+        val body = decryptCache[url]?.let { if (it.second > now) it.first else null }
+            ?: ArcvideoDecrypt.decryptArcvideoTs(data.body, credentials.first, credentials.second).also { plain ->
+                if (decryptCache.size >= DECRYPT_CACHE_MAX) {
+                    val it = decryptCache.entries.iterator()
+                    while (it.hasNext()) {
+                        if (it.next().value.second <= now) it.remove()
+                    }
+                    while (decryptCache.size >= DECRYPT_CACHE_MAX) {
+                        val oldest = decryptCache.entries.iterator()
+                        if (!oldest.hasNext()) break
+                        oldest.next()
+                        oldest.remove()
+                    }
+                }
+                decryptCache[url] = plain to (now + DECRYPT_CACHE_TTL_MS)
+            }
+        return SegmentRange.slice(body, range)
+    }
 }

@@ -332,13 +332,30 @@ object ChannelCatalog {
         "凤凰" to "香港", "台湾" to "台湾", "澳门" to "澳门",
     ).sortedByDescending { it.first.length }
 
-    /** 提供商启停对话框用：模块、显示名与电视/广播频道统计 */
+    /** 提供商启停对话框用：模块、显示名、电视/广播频道统计及是否属于「市区县」二级 */
     data class ProviderInfo(
         val module: String,
         val label: String,
         val totalCount: Int,
         val tvCount: Int,
         val radioCount: Int,
+        val city: Boolean = false,
+    )
+
+    const val CITY_PROVIDER_PARENT = "市区县"
+
+    /** 省级以下的市县级平台：在「提供商启停」中归入「市区县」二级并显示对应城市名（不含直辖市） */
+    private val CITY_PROVIDER_LABELS = linkedMapOf(
+        "sztv" to "深圳",
+        "dalian" to "大连",
+        "qtv" to "青岛",
+        "chengdu" to "成都",
+        "gz" to "广州",
+        "hz" to "杭州",
+        "nc" to "南昌",
+        "xa" to "西安",
+        "sjz" to "石家庄",
+        "nb" to "宁波",
     )
 
     private data class CachedEntries(val version: Int, val all: List<Entry>, val enabled: List<Entry>)
@@ -378,10 +395,11 @@ object ChannelCatalog {
             val list = grouped[module] ?: return@mapNotNull null
             ProviderInfo(
                 module = module,
-                label = list.first().providerGroup,
+                label = CITY_PROVIDER_LABELS[module] ?: list.first().providerGroup,
                 totalCount = list.size,
                 tvCount = list.count { !it.isRadio },
                 radioCount = list.count { it.isRadio },
+                city = module in CITY_PROVIDER_LABELS,
             )
         }
     }
@@ -737,7 +755,11 @@ object ChannelCatalog {
             )
         )
         GROUP_PUBLIC -> list.sortedWith(
-            withQualityOrder(compareBy<Entry> { publicRank(it.name) }.thenBy { it.name })
+            withQualityOrder(
+                compareBy<Entry> { publicRank(it.name) }
+                    .thenBy { if (it.module == "guangxi") 0 else 1 }
+                    .thenBy { it.name }
+            )
         )
         else -> list.sortedWith(
             withQualityOrder(
