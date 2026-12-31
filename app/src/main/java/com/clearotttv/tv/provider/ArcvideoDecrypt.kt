@@ -30,13 +30,13 @@ internal object ArcvideoDecrypt {
     private fun b(ts: ByteArray, index: Int): Int = ts[index].toInt() and 0xff
 
     private fun parsePesMeta(ts: ByteArray, start: Int): PesMeta? {
-        if (start + 9 > ts.length ||
+        if (start + 9 > ts.size ||
             b(ts, start) != 0 || b(ts, start + 1) != 0 ||
             b(ts, start + 2) != 1 || b(ts, start + 3) < 0xbc
         ) return null
         val flags = b(ts, start + 7)
         val headerLength = b(ts, start + 8) + 9
-        if (start + headerLength > ts.length) return null
+        if (start + headerLength > ts.size) return null
         val marker = flags ushr 6
         val e = when {
             marker == 2 -> 5
@@ -49,7 +49,7 @@ internal object ArcvideoDecrypt {
             else -> 0
         }
         val algOffset = start + 19 + e
-        if (algOffset >= ts.length) return null
+        if (algOffset >= ts.size) return null
         val algByte = b(ts, algOffset)
         return PesMeta(
             encrypted = flags and 1 != 0 && algByte and 0xc0 != 0,
