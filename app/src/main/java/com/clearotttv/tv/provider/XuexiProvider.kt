@@ -51,7 +51,7 @@ class XuexiProvider : TvProvider {
             listOf("btws", "bttv_merge_qhd", "clkc51f5j8an", "兵团卫视"),
             listOf("dwqws", "nftv_merge_qhd", "clkc51f5j8an", "大湾区卫视"),
             listOf("ybws", "ybtv_merge_qhd", "clkc51f5j8an", "延边卫视"),
-            listOf("sdjy", "sdetv_merge_qhd", "dbjcdc76faal", "山东教育"),
+            listOf("sdjy", "sdetv_merge_qhd", "dbjcdc76faal", "山东教育卫视"),
             listOf("cetv1", "cetv1_merge_qhd", "clkc51f5j8an", "CETV-1"),
             listOf("saxws", "shaanxitv_merge_qhd", "3quc8rq0ueo8j", "陕西卫视"),
             listOf("zgzs", "cnr1_merge_qhd", "bo8g2f84bkac", "中国之声"),

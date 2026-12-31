@@ -204,7 +204,6 @@ object ChannelCatalog {
         "csst:内蒙古交通之声广播" to "内蒙古交通广播",
         "csst:辽宁综合广播" to "辽宁之声",
         "csst:金鹰卡通卫视" to "金鹰卡通",
-        "csst:山东教育卫视" to "山东教育",
         "migu:海南广播电视总台新闻频道" to "海南新闻",
         "migu:海南广播电视总台自贸频道" to "海南自贸",
         "migu:海南广播电视总台社会与法频道" to "海南社会与法",
@@ -295,6 +294,8 @@ object ChannelCatalog {
         "风云足球", "央视精品", "游戏风云", "劲爆体育", "全纪实", "法治天地",
         "金色学堂", "都市剧场", "欢笑剧场", "极速汽车", "生活时尚", "七彩戏剧",
         "幸福彩", "新视觉", "动漫秀场",
+        // 省级付费/纪实/理财类频道：金鹰纪实(湖南)、BRTV纪实科教(北京)、上海新纪实、家庭理财(辽宁)
+        "纪实", "理财",
     )
     private val EDU_KEYWORDS = listOf("教育", "教科")
     private val KID_KEYWORDS = listOf("少儿", "卡通", "动画", "炫动")
@@ -490,11 +491,11 @@ object ChannelCatalog {
         return out
     }
 
-    /** 学习强国除卫视/CETV/山东教育外的条目为广播，广电云中名称含广播/电台/之声/FM 的为广播 */
+    /** 学习强国除卫视/CETV 外的条目为广播，广电云中名称含广播/电台/之声/FM 的为广播 */
     private fun isRadioChannel(ch: TvChannel, name: String): Boolean {
         ch.kind?.let { return it == ChannelKind.RADIO }
         return when (ch.module) {
-            "xuexi" -> !(name.contains("卫视") || name == "山东教育" ||
+            "xuexi" -> !(name.contains("卫视") ||
                 name.startsWith("CETV") || name.startsWith("中国教育电视台"))
             "ady" -> {
                 val raw = ch.name
