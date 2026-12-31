@@ -40,6 +40,7 @@ class MainActivity : Activity() {
     private lateinit var spectrum: RadioSpectrumView
     private lateinit var recovery: PlaybackRecovery
     private var hasVideoFrame = false
+    private var radioStreamReady = false
     private var currentChannel: ChannelCatalog.MergedChannel? = null
     private var currentSourceIndex = 0
     private val bannerHandler = Handler(Looper.getMainLooper())
@@ -73,6 +74,7 @@ class MainActivity : Activity() {
         )
         videoView = findViewById(R.id.player_view)
         videoView.setOnPreparedListener {
+            radioStreamReady = true
             recovery.onPlayable()
             updateSpectrum()
         }
@@ -92,7 +94,9 @@ class MainActivity : Activity() {
             false
         }
         videoView.setOnErrorListener { _, _, _ ->
+            radioStreamReady = false
             recovery.onPlaybackError()
+            updateSpectrum()
             true
         }
 
@@ -134,7 +138,9 @@ class MainActivity : Activity() {
             currentChannel = channel
             currentSourceIndex = sourceIndex
             hasVideoFrame = false
+            radioStreamReady = false
             spectrum.setActive(false)
+            spectrum.setBackdrop(channel.isRadio)
             playEntry(channel.sources[sourceIndex])
             showChannelBanner(overlay.channelNumber(channel), channel.name, channel.sources[sourceIndex].providerGroup)
         }
@@ -158,9 +164,11 @@ class MainActivity : Activity() {
         updateSpectrum()
     }
 
-    /** 广播频道且没有视频画面时显示装饰性频谱动画 */
+    /** 广播无视频画面时遮住残留电视画面；仅在广播流已就绪时启动动画 */
     private fun updateSpectrum() {
-        spectrum.setActive(currentChannel?.isRadio == true && !hasVideoFrame)
+        val showBackdrop = currentChannel?.isRadio == true && !hasVideoFrame
+        spectrum.setBackdrop(showBackdrop)
+        spectrum.setActive(showBackdrop && radioStreamReady)
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {

@@ -144,6 +144,7 @@ class MainActivity : AppCompatActivity() {
             currentChannel = channel
             currentSourceIndex = sourceIndex
             spectrum.setActive(false)
+            spectrum.setBackdrop(channel.isRadio)
             playEntry(channel.sources[sourceIndex])
             showChannelBanner(overlay.channelNumber(channel), channel.name, channel.sources[sourceIndex].providerGroup)
         }
@@ -167,11 +168,14 @@ class MainActivity : AppCompatActivity() {
         updateSpectrum()
     }
 
-    /** 广播频道且没有视频流时显示装饰性频谱动画 */
+    /** 广播无视频流时遮住残留电视画面；仅在已有可播音频流时启动动画 */
     private fun updateSpectrum() {
         val isRadio = currentChannel?.isRadio == true
-        val hasVideo = player.videoFormat != null || player.videoSize.width > 0
-        spectrum.setActive(isRadio && !hasVideo && player.playbackState == Player.STATE_READY)
+        val ready = player.playbackState == Player.STATE_READY
+        val hasVideo = ready && (player.videoFormat != null || player.videoSize.width > 0)
+        val showBackdrop = isRadio && !hasVideo
+        spectrum.setBackdrop(showBackdrop)
+        spectrum.setActive(showBackdrop && ready && player.audioFormat != null && player.isPlaying)
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {

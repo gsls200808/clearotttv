@@ -2,6 +2,7 @@ package com.clearotttv.tv.ui
 
 import android.content.Context
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Shader
@@ -56,16 +57,31 @@ class RadioSpectrumView @JvmOverloads constructor(
         textAlign = Paint.Align.CENTER
     }
 
+    init {
+        setBackgroundColor(Color.BLACK)
+    }
+
+    /** 黑底遮罩：广播无视频流时遮住残留的电视画面 */
+    fun setBackdrop(visible: Boolean) {
+        if (visible) {
+            visibility = VISIBLE
+        } else {
+            setActive(false)
+            visibility = GONE
+        }
+    }
+
+    /** 仅在广播已有可播放流时启动动画 */
     fun setActive(active: Boolean) {
         if (active == running) return
         running = active
-        visibility = if (active) VISIBLE else GONE
         if (active) {
             handler.post(tick)
         } else {
             handler.removeCallbacks(tick)
             levels.fill(0f)
             peaks.fill(0f)
+            invalidate()
         }
     }
 
