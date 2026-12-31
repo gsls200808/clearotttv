@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.content.pm.PackageManager
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -25,6 +26,7 @@ import com.clearotttv.tv.playback.PlaybackRecovery
 import com.clearotttv.tv.provider.ChannelCatalog
 import com.clearotttv.tv.provider.CredentialStore
 import com.clearotttv.tv.ui.ChannelOverlayView
+import com.clearotttv.tv.ui.RadioSpectrumView
 import com.clearotttv.tv.ui.RemoteKeyDispatcher
 import com.clearotttv.tv.ui.SystemMenuView
 import java.net.URLEncoder
@@ -42,6 +44,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var remoteKeys: RemoteKeyDispatcher
     private lateinit var channelBanner: TextView
     private lateinit var systemMenu: SystemMenuView
+    private lateinit var spectrum: RadioSpectrumView
     private lateinit var recovery: PlaybackRecovery
     private var currentChannel: ChannelCatalog.MergedChannel? = null
     private var currentSourceIndex = 0
@@ -92,6 +95,11 @@ class MainActivity : AppCompatActivity() {
                     Player.STATE_BUFFERING -> recovery.onBufferingStarted()
                     Player.STATE_READY -> recovery.onPlayable()
                 }
+                updateSpectrum()
+            }
+
+            override fun onVideoSizeChanged(width: Int, height: Int, unappliedRotationDegrees: Int, pixelWidthHeightRatio: Float) {
+                updateSpectrum()
             }
         })
         val playerView = findViewById<PlayerView>(R.id.player_view)
@@ -99,6 +107,14 @@ class MainActivity : AppCompatActivity() {
         playerView.useController = false
 
         root = findViewById(R.id.root)
+        spectrum = RadioSpectrumView(this).apply {
+            visibility = View.GONE
+            onPermissionNeeded = { RadioSpectrumView.requestRecordAudioPermission(it) }
+        }
+        root.addView(spectrum, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT,
+        ))
         overlay = ChannelOverlayView(this)
         root.addView(overlay, FrameLayout.LayoutParams(dp(400), FrameLayout.LayoutParams.MATCH_PARENT, Gravity.START))
         channelBanner = TextView(this).apply {
@@ -130,6 +146,7 @@ class MainActivity : AppCompatActivity() {
         overlay.onPlay = { channel, sourceIndex ->
             currentChannel = channel
             currentSourceIndex = sourceIndex
+            spectrum.update(this, player.audioSessionId, false)
             playEntry(channel.sources[sourceIndex])
             showChannelBanner(overlay.channelNumber(channel), channel.name, channel.sources[sourceIndex].providerGroup)
         }
@@ -150,6 +167,20 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         systemMenu.onResume()
+        updateSpectrum()
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == RadioSpectrumView.RECORD_AUDIO_REQUEST_CODE) {
+            spectrum.onPermissionResult(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+        }
+    }
+
+    private fun updateSpectrum() {
+        val isRadio = currentChannel?.isRadio == true
+        val hasVideo = player.videoFormat != null || player.videoSize.width > 0
+        spectrum.update(this, player.audioSessionId, isRadio && !hasVideo && player.playbackState == Player.STATE_READY)
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -436,6 +467,7 @@ class MainActivity : AppCompatActivity() {
         bannerHandler.removeCallbacks(hideBanner)
         exitDialog?.dismiss()
         exitDialog = null
+        spectrum.release()
         player.release()
         super.onDestroy()
     }
