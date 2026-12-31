@@ -181,8 +181,7 @@ class RadioSpectrumView @JvmOverloads constructor(
             if (candidate != sessionId && sessionId == 0) continue
             try {
                 val vis = Visualizer(candidate)
-                val range = vis.captureSizeRange
-                val size = (range?.get(0) ?: 128).coerceAtLeast(128)
+                val size = Visualizer.getCaptureSizeRange()[0].coerceAtLeast(128)
                 vis.captureSize = size
                 vis.setDataCaptureListener(listener, 20, false, true)
                 if (vis.setEnabled(true) == Visualizer.SUCCESS) {

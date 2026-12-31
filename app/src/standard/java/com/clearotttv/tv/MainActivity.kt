@@ -19,6 +19,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.clearotttv.tv.api.ApiForegroundService
@@ -98,7 +99,7 @@ class MainActivity : AppCompatActivity() {
                 updateSpectrum()
             }
 
-            override fun onVideoSizeChanged(width: Int, height: Int, unappliedRotationDegrees: Int, pixelWidthHeightRatio: Float) {
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
                 updateSpectrum()
             }
         })
