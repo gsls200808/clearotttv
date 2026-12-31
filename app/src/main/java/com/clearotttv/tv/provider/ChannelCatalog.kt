@@ -284,6 +284,7 @@ object ChannelCatalog {
         "成华", "武侯", "金牛", "青羊", "锦江", "高新",
         "绵阳", "泸州", "遂宁", "内江", "达州", "巴中", "甘孜", "阿坝", "广元", "宜宾", "凉山", "雅安",
         "乐山", "眉山", "资阳", "德阳", "攀枝花", "南充",
+        "长春", "四平", "辽源", "通化", "白山", "白城", "松原",
     )
 
     private val PAID_KEYWORDS = listOf(
@@ -735,7 +736,9 @@ object ChannelCatalog {
     private fun localLevelRank(group: String, entry: Entry): Int {
         val base = when {
             entry.module == "xhnc" -> 4
-            entry.module in LOCAL_CITY_MODULES ||
+            // 吉林新闻综合为吉林市台，名称以省名开头但按市级台排在省台之后
+            entry.name == "吉林新闻综合" ||
+                entry.module in LOCAL_CITY_MODULES ||
                 LOCAL_CITY_KEYWORDS.any { entry.name.startsWith(it) } -> 2
             entry.name.startsWith(group) || entry.module in LOCAL_PROVINCE_MODULES -> 0
             else -> 4
