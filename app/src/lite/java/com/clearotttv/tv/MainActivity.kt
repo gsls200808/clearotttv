@@ -2,7 +2,6 @@ package com.clearotttv.tv
 
 import android.app.Activity
 import android.app.AlertDialog
-import android.content.pm.PackageManager
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Bundle
@@ -40,6 +39,7 @@ class MainActivity : Activity() {
     private lateinit var systemMenu: SystemMenuView
     private lateinit var spectrum: RadioSpectrumView
     private lateinit var recovery: PlaybackRecovery
+    private var hasVideoFrame = false
     private var currentChannel: ChannelCatalog.MergedChannel? = null
     private var currentSourceIndex = 0
     private val bannerHandler = Handler(Looper.getMainLooper())
@@ -79,8 +79,12 @@ class MainActivity : Activity() {
         videoView.setOnInfoListener { _, what, _ ->
             when (what) {
                 MediaPlayer.MEDIA_INFO_BUFFERING_START -> recovery.onBufferingStarted()
-                MediaPlayer.MEDIA_INFO_BUFFERING_END,
+                MediaPlayer.MEDIA_INFO_BUFFERING_END -> {
+                    recovery.onPlayable()
+                    updateSpectrum()
+                }
                 MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START -> {
+                    hasVideoFrame = true
                     recovery.onPlayable()
                     updateSpectrum()
                 }
@@ -93,10 +97,7 @@ class MainActivity : Activity() {
         }
 
         root = findViewById(R.id.root)
-        spectrum = RadioSpectrumView(this).apply {
-            visibility = View.GONE
-            onPermissionNeeded = { RadioSpectrumView.requestRecordAudioPermission(it) }
-        }
+        spectrum = RadioSpectrumView(this)
         root.addView(spectrum, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -132,7 +133,8 @@ class MainActivity : Activity() {
         overlay.onPlay = { channel, sourceIndex ->
             currentChannel = channel
             currentSourceIndex = sourceIndex
-            spectrum.update(this, mediaSessionId(), false)
+            hasVideoFrame = false
+            spectrum.setActive(false)
             playEntry(channel.sources[sourceIndex])
             showChannelBanner(overlay.channelNumber(channel), channel.name, channel.sources[sourceIndex].providerGroup)
         }
@@ -156,31 +158,9 @@ class MainActivity : Activity() {
         updateSpectrum()
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == RadioSpectrumView.RECORD_AUDIO_REQUEST_CODE) {
-            spectrum.onPermissionResult(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
-        }
-    }
-
-    private fun mediaPlayer(): MediaPlayer? = try {
-        val field = VideoView::class.java.getDeclaredField("mMediaPlayer")
-        field.isAccessible = true
-        field.get(videoView) as? MediaPlayer
-    } catch (_: Throwable) {
-        null
-    }
-
-    private fun mediaSessionId(): Int = mediaPlayer()?.audioSessionId ?: 0
-
-    /** VideoView 无视频轨 API，通过内部 MediaPlayer 的视频宽高判断是否为纯音频流 */
+    /** 广播频道且没有视频画面时显示装饰性频谱动画 */
     private fun updateSpectrum() {
-        val mp = mediaPlayer()
-        val hasVideo = mp?.let {
-            try { it.videoWidth > 0 || it.videoHeight > 0 } catch (_: Throwable) { false }
-        } ?: false
-        val isRadio = currentChannel?.isRadio == true
-        spectrum.update(this, mp?.audioSessionId ?: 0, isRadio && !hasVideo)
+        spectrum.setActive(currentChannel?.isRadio == true && !hasVideoFrame)
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -385,7 +365,7 @@ class MainActivity : Activity() {
         bannerHandler.removeCallbacks(hideBanner)
         exitDialog?.dismiss()
         exitDialog = null
-        spectrum.release()
+        spectrum.setActive(false)
         videoView.stopPlayback()
         super.onDestroy()
     }

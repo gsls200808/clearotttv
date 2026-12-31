@@ -4,7 +4,6 @@ import android.annotation.SuppressLint
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.content.pm.PackageManager
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -108,10 +107,7 @@ class MainActivity : AppCompatActivity() {
         playerView.useController = false
 
         root = findViewById(R.id.root)
-        spectrum = RadioSpectrumView(this).apply {
-            visibility = View.GONE
-            onPermissionNeeded = { RadioSpectrumView.requestRecordAudioPermission(it) }
-        }
+        spectrum = RadioSpectrumView(this)
         root.addView(spectrum, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT,
             FrameLayout.LayoutParams.MATCH_PARENT,
@@ -147,7 +143,7 @@ class MainActivity : AppCompatActivity() {
         overlay.onPlay = { channel, sourceIndex ->
             currentChannel = channel
             currentSourceIndex = sourceIndex
-            spectrum.update(this, player.audioSessionId, false)
+            spectrum.setActive(false)
             playEntry(channel.sources[sourceIndex])
             showChannelBanner(overlay.channelNumber(channel), channel.name, channel.sources[sourceIndex].providerGroup)
         }
@@ -171,17 +167,11 @@ class MainActivity : AppCompatActivity() {
         updateSpectrum()
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == RadioSpectrumView.RECORD_AUDIO_REQUEST_CODE) {
-            spectrum.onPermissionResult(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
-        }
-    }
-
+    /** 广播频道且没有视频流时显示装饰性频谱动画 */
     private fun updateSpectrum() {
         val isRadio = currentChannel?.isRadio == true
         val hasVideo = player.videoFormat != null || player.videoSize.width > 0
-        spectrum.update(this, player.audioSessionId, isRadio && !hasVideo && player.playbackState == Player.STATE_READY)
+        spectrum.setActive(isRadio && !hasVideo && player.playbackState == Player.STATE_READY)
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -468,7 +458,7 @@ class MainActivity : AppCompatActivity() {
         bannerHandler.removeCallbacks(hideBanner)
         exitDialog?.dismiss()
         exitDialog = null
-        spectrum.release()
+        spectrum.setActive(false)
         player.release()
         super.onDestroy()
     }
