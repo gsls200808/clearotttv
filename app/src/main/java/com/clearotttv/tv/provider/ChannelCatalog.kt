@@ -604,7 +604,10 @@ object ChannelCatalog {
 
         var name = (RENAME["$module:$raw"] ?: RENAME[raw] ?: raw)
             .replace(Regex("[·•・・･∙●▪►▸▶►>》»～~|｜/\\\\]+"), "")
-            .replace("广播电视台", "")
+            .trim()
+        // 中国教育电视台N 不能被通用「电视台」剥离，否则会变成「中国教育N」并错分到「其它」
+        if (name.startsWith("中国教育电视台")) return name to name
+        name = name.replace("广播电视台", "")
             .replace("电视台", "")
             .trim()
         if (name.endsWith("高清") && !name.contains("CCTV")) name = name.removeSuffix("高清")
