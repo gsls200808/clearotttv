@@ -196,7 +196,7 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
             append("clearOTTTV\n")
             append(Diagnostics.appInfo(context)).append('\n')
             append("GitHub：https://github.com/gsls200808/clearotttv\n")
-            append("检查更新后可点击“立即更新”下载适配当前版本和 ABI 的安装包；下载优先直连 GitHub，失败后依次尝试 gh-proxy.com、katch.ggnb.top 镜像。")
+            append("检查更新后可点击“立即更新”下载并安装，或选择“先预下载后更新”提前下载安装包、之后一键安装；安装包适配当前版本和 ABI，优先直连 GitHub，失败后依次尝试 gh-proxy.com、katch.ggnb.top 镜像。")
             if (state.message.isNotEmpty()) {
                 append("\n\n").append(state.message)
             }
@@ -219,10 +219,14 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
     private fun showUpdateDialog(info: AppUpdater.UpdateInfo) {
         val dialog = AlertDialog.Builder(context)
             .setTitle("发现新版本 ${info.tag}")
-            .setMessage("当前版本 v${info.currentVersion}，是否立即更新？")
+            .setMessage("当前版本 v${info.currentVersion}，可立即更新，或先预下载安装包稍后更新。")
             .setPositiveButton("立即更新") { d, _ ->
                 d.dismiss()
                 startUpdateDownload()
+            }
+            .setNeutralButton("先预下载后更新") { d, _ ->
+                d.dismiss()
+                startPreDownload()
             }
             .setNegativeButton("稍后", null)
             .show()
@@ -233,6 +237,12 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
         showingAbout = true
         renderAbout(AppUpdater.State(true, "准备下载更新..."))
         updater.downloadAndInstallUpdate()
+    }
+
+    private fun startPreDownload() {
+        showingAbout = true
+        renderAbout(AppUpdater.State(true, "准备预下载更新..."))
+        updater.downloadUpdateOnly()
     }
 
     private fun showCredentialDialog() {

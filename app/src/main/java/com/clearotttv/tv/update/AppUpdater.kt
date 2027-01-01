@@ -36,6 +36,8 @@ class AppUpdater(context: Context) {
     private var pendingApk: File? = null
     private var waitingPermission = false
     private var availableRelease: ReleaseInfo? = null
+    @Volatile
+    private var downloadedTag: String? = null
 
     @Volatile
     var listener: Listener? = null
@@ -59,7 +61,7 @@ class AppUpdater(context: Context) {
                 }
                 availableRelease = release
                 busy = false
-                publish(State(false, "发现新版本 ${release.tag}，点击“立即更新”下载安装"))
+                publish(State(false, "发现新版本 ${release.tag}，可点击“立即更新”或“先预下载后更新”"))
                 handler.post {
                     listener?.onUpdateAvailable(
                         UpdateInfo(release.tag, release.version, BuildConfig.VERSION_NAME),
@@ -72,15 +74,35 @@ class AppUpdater(context: Context) {
         }.apply { isDaemon = true }.start()
     }
 
-    /** 用户点击“立即更新”后开始下载并安装 */
+    /** 用户点击“立即更新”：已有预下载包则直接安装，否则下载并安装 */
     fun downloadAndInstallUpdate() {
-        val release = availableRelease
-        if (release == null) {
+        val release = availableRelease ?: run {
             publish(State(false, "没有可用的更新信息，请重新检查更新"))
             return
         }
         if (busy) return
+        val file = apkFile()
+        if (downloadedTag == release.tag && file.exists()) {
+            publish(State(false, "使用已预下载的安装包，正在打开安装器..."))
+            finishWithInstall(file)
+            return
+        }
+        downloadRelease(release, installAfter = true)
+    }
+
+    /** 用户选择“先预下载后更新”：仅下载安装包，稍后点击“立即更新”直接安装 */
+    fun downloadUpdateOnly() {
+        val release = availableRelease ?: run {
+            publish(State(false, "没有可用的更新信息，请重新检查更新"))
+            return
+        }
+        if (busy) return
+        downloadRelease(release, installAfter = false)
+    }
+
+    private fun downloadRelease(release: ReleaseInfo, installAfter: Boolean) {
         busy = true
+        downloadedTag = null
         publish(State(true, "准备下载 ${release.tag}..."))
         Thread {
             try {
@@ -96,7 +118,13 @@ class AppUpdater(context: Context) {
                     }
                     publish(State(true, message, progress))
                 }
-                handler.post { finishWithInstall(file) }
+                downloadedTag = release.tag
+                if (installAfter) {
+                    handler.post { finishWithInstall(file) }
+                } else {
+                    busy = false
+                    publish(State(false, "已预下载 ${release.tag}，点击“立即更新”即可安装"))
+                }
             } catch (e: Exception) {
                 busy = false
                 publish(State(false, "更新失败：${e.message ?: e.javaClass.simpleName}"))
