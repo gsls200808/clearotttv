@@ -273,15 +273,17 @@ class SystemMenuView(context: Context) : LinearLayout(context) {
             val cbn = if (CredentialStore.cbnCredentials().configured) "已配置" else "未配置"
             val btime = if (CredentialStore.btimeCredentials().configured) "已配置" else "未配置"
             val tianyi = if (CredentialStore.tianyiCredentials().configured) "已配置" else "未配置"
-            text = "凤凰秀：$fhx · 中国广电：$cbn · 北京时间：$btime · 天翼超高清：$tianyi"
+            val sichuan = if (CredentialStore.sichuanCredentials().configured) "已配置" else "未配置"
+            text = "凤凰秀：$fhx · 中国广电：$cbn · 北京时间：$btime · 天翼超高清：$tianyi · 四川观察：$sichuan"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
             setTextColor(0xFFE5E7EB.toInt())
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(0, 0, 0, dp(8))
         }
         val hint = TextView(context).apply {
-            text = "使用手机扫描二维码，在局域网页面配置凤凰秀账号及中国广电、北京时间、天翼超高清短信登录凭据。\n" +
-                "配置后凤凰秀可切换 FHD 清晰度，中国广电解锁 CCTV/卫视频道，北京时间解锁北京卫视与 BRTV 频道，天翼超高清解锁卫视与轮播频道。"
+            text = "使用手机扫描二维码，在局域网页面配置凤凰秀账号及中国广电、北京时间、天翼超高清、四川观察短信登录凭据。\n" +
+                "配置后凤凰秀可切换 FHD 清晰度，中国广电解锁 CCTV/卫视频道，北京时间解锁北京卫视与 BRTV 频道，" +
+                "天翼超高清解锁卫视与轮播频道，四川观察解锁四川卫视、四川新闻与四川4K等频道。"
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTextColor(0xFF9CA3AF.toInt())
             setPadding(0, 0, 0, dp(10))
