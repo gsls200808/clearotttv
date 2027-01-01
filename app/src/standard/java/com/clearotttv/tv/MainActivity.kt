@@ -58,6 +58,7 @@ class MainActivity : AppCompatActivity() {
     private var downX = 0f
     private var downY = 0f
     private var touchMoved = false
+    private var pausedByBackground = false
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -162,9 +163,28 @@ class MainActivity : AppCompatActivity() {
         hideOverlay()
     }
 
+    override fun onPause() {
+        super.onPause()
+        pausedByBackground = currentChannel != null && player.playWhenReady
+        if (pausedByBackground) player.playWhenReady = false
+    }
+
     override fun onResume() {
         super.onResume()
         systemMenu.onResume()
+        if (pausedByBackground) {
+            pausedByBackground = false
+            player.playWhenReady = true
+        } else if (currentChannel != null) {
+            val entry = currentChannel?.sources?.getOrNull(currentSourceIndex)
+            if (entry != null) {
+                if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) {
+                    loadEntry(entry)
+                } else if (!player.playWhenReady) {
+                    player.playWhenReady = true
+                }
+            }
+        }
         updateSpectrum()
     }
 
@@ -205,6 +225,12 @@ class MainActivity : AppCompatActivity() {
                     val dy = ev.y - downY
                     if (touchMoved && abs(dx) > dp(60) && abs(dx) > abs(dy) * 1.3f) {
                         changeSource(if (dx < 0) 1 else -1)
+                    } else if (touchMoved && abs(dy) > dp(60) && abs(dy) > abs(dx) * 1.3f &&
+                        !downInOverlay && !downInSystemMenu && overlay.visibility != View.VISIBLE
+                    ) {
+                        // 无菜单播放界面：上滑下一频道、下滑上一频道
+                        overlay.stepChannel(if (dy < 0) 1 else -1)
+                        return true
                     } else if (!touchMoved && downInMenuZone) {
                         // 左侧频道菜单打开时，点右侧区域只关闭左侧菜单，再次点击才打开右侧菜单
                         if (overlayVisibleAtDown) {
