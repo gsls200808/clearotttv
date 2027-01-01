@@ -475,7 +475,7 @@ object CredentialService {
     }
 
     /** 与 NestJS verifySichuanToken 一致：调用取流签名接口校验 access_token 是否有效 */
-    private fun verifySichuanToken(creds: CredentialStore.SichuanCredentials): VerifyResult {
+    private fun verifySichuanToken(creds: SichuanCredentials): VerifyResult {
         return try {
             val message = SichuanLoginClient.verifyCredentials(creds)
             VerifyResult(true, message.ifEmpty { "取流签名接口校验通过，凭据有效" })

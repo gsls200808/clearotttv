@@ -144,7 +144,7 @@ object SichuanLoginClient {
     }
 
     /** 与 NestJS verifySichuanToken 一致：调用取流签名接口校验 access_token 是否有效 */
-    fun verifyCredentials(credentials: CredentialStore.SichuanCredentials): String {
+    fun verifyCredentials(credentials: SichuanCredentials): String {
         val txTime = (System.currentTimeMillis() / 1000).toString()
         val query = "txTime=$txTime&streamName=${HttpUtil.urlEncode(VERIFY_STREAM_NAME)}"
         val res = request(

@@ -405,7 +405,7 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
 
     /**
      * 四川观察凭据页的阿里云滑块反代，对应 NestJS captcha-proxy.controller.ts：
-     * 页面经 XHR 钩子把 {prefix}.captcha-open.aliyuncs.com 的请求改写到本地 /api/al/*，
+     * 页面经 XHR 钩子把 {prefix}.captcha-open.aliyuncs.com 的请求改写到本地 /api/al 前缀，
      * 这里转发真实主机并把 Origin/Referer 改写为 sctv.com 官方页（阿里云风控拒绝 localhost 等非官方来源），
      * 同时维护 acw_tc 会话 Cookie。
      */
