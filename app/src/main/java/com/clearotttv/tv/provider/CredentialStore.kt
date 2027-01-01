@@ -17,8 +17,18 @@ data class CbnCredentials(
     val configured: Boolean get() = uid.isNotEmpty() && token.isNotEmpty()
 }
 
+/** 四川观察短信登录凭据：access_token/user_id 用于取流签名接口 */
+data class SichuanCredentials(
+    val token: String = "",
+    val userId: String = "",
+    val refreshToken: String = "",
+    val phone: String = ""
+) {
+    val configured: Boolean get() = token.isNotEmpty() && userId.isNotEmpty()
+}
+
 /**
- * 局域网凭据配置（凤凰秀账号密码，中国广电、北京时间、天翼超高清短信登录凭据）的本地持久化。
+ * 局域网凭据配置（凤凰秀账号密码，中国广电、北京时间、天翼超高清、四川观察短信登录凭据）的本地持久化。
  * 进程内缓存 + SharedPreferences，凭据变化时递增 [version]，频道目录据此重建缓存。
  */
 object CredentialStore {
@@ -35,6 +45,10 @@ object CredentialStore {
     private const val KEY_BTIME_TOKEN = "BTIME_TOKEN"
     private const val KEY_TIANYI_PHONE = "TIANYI_PHONE"
     private const val KEY_TIANYI_CT_ID = "TIANYI_CT_ID"
+    private const val KEY_SICHUAN_PHONE = "SICHUAN_PHONE"
+    private const val KEY_SICHUAN_TOKEN = "SICHUAN_TOKEN"
+    private const val KEY_SICHUAN_USER_ID = "SICHUAN_USER_ID"
+    private const val KEY_SICHUAN_REFRESH_TOKEN = "SICHUAN_REFRESH_TOKEN"
     private const val KEY_DISABLED_PROVIDERS = "DISABLED_PROVIDERS"
 
     /** 默认仅禁用中国视听（频道与后加源重复且数量大），其余提供商全部启用 */
@@ -71,6 +85,10 @@ object CredentialStore {
         val btimeToken: String = "",
         val tianyiPhone: String = "",
         val tianyiCtId: String = "",
+        val sichuanPhone: String = "",
+        val sichuanToken: String = "",
+        val sichuanUserId: String = "",
+        val sichuanRefreshToken: String = "",
         val disabledProviders: Set<String> = DEFAULT_DISABLED_PROVIDERS
     )
 
@@ -101,6 +119,10 @@ object CredentialStore {
             btimeToken = p.getString(KEY_BTIME_TOKEN, "").orEmpty(),
             tianyiPhone = p.getString(KEY_TIANYI_PHONE, "").orEmpty(),
             tianyiCtId = p.getString(KEY_TIANYI_CT_ID, "").orEmpty(),
+            sichuanPhone = p.getString(KEY_SICHUAN_PHONE, "").orEmpty(),
+            sichuanToken = p.getString(KEY_SICHUAN_TOKEN, "").orEmpty(),
+            sichuanUserId = p.getString(KEY_SICHUAN_USER_ID, "").orEmpty(),
+            sichuanRefreshToken = p.getString(KEY_SICHUAN_REFRESH_TOKEN, "").orEmpty(),
             disabledProviders = p.getStringSet(KEY_DISABLED_PROVIDERS, null)?.toSet()
                 ?: DEFAULT_DISABLED_PROVIDERS,
         )
@@ -134,6 +156,13 @@ object CredentialStore {
     }
 
     fun tianyiPhone(): String = state.tianyiPhone
+
+    fun sichuanCredentials(): SichuanCredentials {
+        val s = state
+        return SichuanCredentials(s.sichuanToken, s.sichuanUserId, s.sichuanRefreshToken, s.sichuanPhone)
+    }
+
+    fun sichuanPhone(): String = state.sichuanPhone
 
     @Synchronized
     fun isProviderEnabled(module: String): Boolean = module !in state.disabledProviders
@@ -196,6 +225,26 @@ object CredentialStore {
             ?.putString(KEY_BTIME_REAL_UID, next.btimeRealUid)
             ?.putString(KEY_BTIME_SID, next.btimeSid)
             ?.putString(KEY_BTIME_TOKEN, next.btimeToken)
+            ?.apply()
+        version++
+    }
+
+    @Synchronized
+    fun saveSichuan(phone: String, token: String, userId: String, refreshToken: String) {
+        val s = state
+        val next = s.copy(
+            sichuanPhone = phone,
+            sichuanToken = token,
+            sichuanUserId = userId,
+            sichuanRefreshToken = refreshToken
+        )
+        if (next == s) return
+        state = next
+        prefs?.edit()
+            ?.putString(KEY_SICHUAN_PHONE, next.sichuanPhone)
+            ?.putString(KEY_SICHUAN_TOKEN, next.sichuanToken)
+            ?.putString(KEY_SICHUAN_USER_ID, next.sichuanUserId)
+            ?.putString(KEY_SICHUAN_REFRESH_TOKEN, next.sichuanRefreshToken)
             ?.apply()
         version++
     }

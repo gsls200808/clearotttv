@@ -22,6 +22,7 @@ import com.clearotttv.tv.provider.GansuProvider
 import com.clearotttv.tv.provider.GdtvProvider
 import com.clearotttv.tv.provider.GuangxiProvider
 import com.clearotttv.tv.provider.GzstvProvider
+import com.clearotttv.tv.provider.HttpUtil
 import com.clearotttv.tv.provider.HainanProvider
 import com.clearotttv.tv.provider.HebeiProvider
 import com.clearotttv.tv.provider.HeilongjiangProvider
@@ -43,6 +44,7 @@ import com.clearotttv.tv.provider.ShaanxiProvider
 import com.clearotttv.tv.provider.ShandongProvider
 import com.clearotttv.tv.provider.ShanxiProvider
 import com.clearotttv.tv.provider.SichuanCitiesProvider
+import com.clearotttv.tv.provider.SichuanProvider
 import com.clearotttv.tv.provider.SztvProvider
 import com.clearotttv.tv.provider.TianjinProvider
 import com.clearotttv.tv.provider.TianyiProvider
@@ -67,6 +69,10 @@ import org.json.JSONObject
  *   GET /api/channels                 -> 聚合频道清单 JSON
  */
 class TvApiServer(port: Int) : NanoHTTPD(port) {
+
+    /** 滑块反代的阿里云 acw_tc 会话 Cookie（进程内共享） */
+    @Volatile
+    private var captchaCookie: String? = null
 
     private val providers: Map<String, TvProvider> by lazy {
         listOf(
@@ -100,6 +106,7 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
             ChongqingProvider(),
             ChengduProvider(),
             SichuanCitiesProvider(),
+            SichuanProvider(),
             GzstvProvider(),
             GansuProvider(),
             YunnanProvider(),
@@ -131,6 +138,9 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
 
         return try {
             when {
+                // 四川观察凭据页的阿里云滑块反代（需在通用 OPTIONS 之前，带 Origin/Cookie 语义）
+                uri == "/api/al" || uri.startsWith("/api/al/") -> handleCaptchaProxy(session, uri)
+
                 session.method == Method.OPTIONS -> {
                     val res = newFixedLengthResponse(Response.Status.NO_CONTENT, MIME_PLAINTEXT, "")
                     res.addHeader("Access-Control-Allow-Origin", "*")
@@ -214,6 +224,14 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
 
                 uri == "/api/credential/tianyi/sms/login" -> handleCredentialPost(session) { body ->
                     CredentialService.loginTianyiBySmsJson(body)
+                }
+
+                uri == "/api/credential/sichuan/sms/send" -> handleCredentialPost(session) { body ->
+                    CredentialService.sendSichuanVerifyCodeJson(body)
+                }
+
+                uri == "/api/credential/sichuan/sms/login" -> handleCredentialPost(session) { body ->
+                    CredentialService.loginSichuanBySmsJson(body)
                 }
 
                 uri.startsWith("/api/") -> handleApi(uri, params, session, base)
@@ -385,6 +403,120 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
         return jsonResponse(handler(body))
     }
 
+    /**
+     * 四川观察凭据页的阿里云滑块反代，对应 NestJS captcha-proxy.controller.ts：
+     * 页面经 XHR 钩子把 {prefix}.captcha-open.aliyuncs.com 的请求改写到本地 /api/al/*，
+     * 这里转发真实主机并把 Origin/Referer 改写为 sctv.com 官方页（阿里云风控拒绝 localhost 等非官方来源），
+     * 同时维护 acw_tc 会话 Cookie。
+     */
+    private fun handleCaptchaProxy(session: IHTTPSession, uri: String): Response {
+        val pageOrigin = session.headers["origin"].orEmpty()
+        if (session.method == Method.OPTIONS) {
+            val res = newFixedLengthResponse(Response.Status.NO_CONTENT, MIME_PLAINTEXT, "")
+            if (pageOrigin.isNotEmpty()) res.addHeader("Access-Control-Allow-Origin", pageOrigin)
+            res.addHeader("Access-Control-Allow-Credentials", "true")
+            res.addHeader("Access-Control-Allow-Headers", "*")
+            res.addHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            return res
+        }
+        if (session.method != Method.GET && session.method != Method.POST) {
+            throw ApiError(405, "method not allowed")
+        }
+        val query = session.queryParameterString.orEmpty()
+        var path = uri.removePrefix("/api/al")
+        if (path.isEmpty()) path = "/"
+        if (!path.startsWith("/")) path = "/$path"
+        if (query.isNotEmpty()) path = "$path?$query"
+
+        val body = readRequestBody(session)
+        val headers = LinkedHashMap<String, String>()
+        val dropped = setOf(
+            "host", "origin", "referer", "cookie", "connection",
+            "content-length", "accept-encoding", "keep-alive",
+        )
+        for ((key, value) in session.headers) {
+            if (key.lowercase() in dropped) continue
+            headers[key] = value
+        }
+        headers["Origin"] = CAPTCHA_UPSTREAM_ORIGIN
+        headers["Referer"] = CAPTCHA_UPSTREAM_REFERER
+        captchaCookie?.let { headers["Cookie"] = it }
+        if (body.isNotEmpty()) headers["Content-Length"] = body.size.toString()
+
+        val upstream = HttpUtil.request(
+            "https://$CAPTCHA_UPSTREAM_HOST$path",
+            session.method.name,
+            headers,
+            if (body.isEmpty()) null else body,
+            15000,
+            false,
+        )
+        upstream.header("Set-Cookie")?.let { raw ->
+            val parsed = parseCookieHeader(raw)
+            if (parsed.isNotEmpty()) captchaCookie = parsed
+        }
+
+        val res = newFixedLengthResponse(
+            captchaStatus(upstream.status),
+            upstream.header("Content-Type") ?: "application/json; charset=utf-8",
+            ByteArrayInputStream(upstream.body),
+            upstream.body.size.toLong(),
+        )
+        if (pageOrigin.isNotEmpty()) res.addHeader("Access-Control-Allow-Origin", pageOrigin)
+        res.addHeader("Access-Control-Allow-Credentials", "true")
+        res.addHeader("Access-Control-Expose-Headers", "X-AUTH-MSG")
+        return res
+    }
+
+    /** 直接读取请求体（NanoHTTPD 仅在 parseBody 时才消费输入流，此处保持字节原样转发） */
+    private fun readRequestBody(session: IHTTPSession): ByteArray {
+        val length = session.headers["content-length"]?.toIntOrNull() ?: return ByteArray(0)
+        if (length <= 0) return ByteArray(0)
+        val buffer = ByteArray(length)
+        var offset = 0
+        val input = session.inputStream
+        while (offset < length) {
+            val read = input.read(buffer, offset, length - offset)
+            if (read < 0) break
+            offset += read
+        }
+        return if (offset == length) buffer else buffer.copyOf(offset)
+    }
+
+    private fun parseCookieHeader(raw: String): String {
+        val out = LinkedHashMap<String, String>()
+        for (block in raw.split(Regex(""",\s*(?=[A-Za-z0-9_-]+=)"""))) {
+            val pair = block.substringBefore(';').trim()
+            val idx = pair.indexOf('=')
+            if (idx > 0) out[pair.substring(0, idx).trim()] = pair.substring(idx + 1).trim()
+        }
+        return out.entries.joinToString("; ") { "${it.key}=${it.value}" }
+    }
+
+    private fun captchaStatus(code: Int): Response.IStatus {
+        val known = when (code) {
+            200 -> "OK"
+            201 -> "Created"
+            204 -> "No Content"
+            301 -> "Moved Permanently"
+            302 -> "Found"
+            400 -> "Bad Request"
+            401 -> "Unauthorized"
+            403 -> "Forbidden"
+            404 -> "Not Found"
+            405 -> "Method Not Allowed"
+            429 -> "Too Many Requests"
+            500 -> "Internal Server Error"
+            502 -> "Bad Gateway"
+            503 -> "Service Unavailable"
+            else -> "Error"
+        }
+        return object : Response.IStatus {
+            override fun getDescription(): String = "$code $known"
+            override fun getRequestStatus(): Int = code
+        }
+    }
+
     private fun jsonResponse(body: String): Response {
         val res = newFixedLengthResponse(Response.Status.OK, "application/json; charset=utf-8", body)
         res.addHeader("Cache-Control", "no-store")
@@ -410,6 +542,11 @@ function copyDiag(){var t=document.getElementById('diag').textContent||'';if(nav
     }
 
     companion object {
+        /** 四川观察滑块反代目标（固定前缀 misuh3，与 NestJS captcha-proxy 一致） */
+        private const val CAPTCHA_UPSTREAM_HOST = "misuh3.captcha-open.aliyuncs.com"
+        private const val CAPTCHA_UPSTREAM_ORIGIN = "https://kscgc.sctv.com"
+        private const val CAPTCHA_UPSTREAM_REFERER = "https://kscgc.sctv.com/sctv/h5/scgc_captcha/v2/"
+
         private val STATUS_FOUND: Response.IStatus = object : Response.IStatus {
             override fun getDescription(): String = "302 Found"
             override fun getRequestStatus(): Int = 302

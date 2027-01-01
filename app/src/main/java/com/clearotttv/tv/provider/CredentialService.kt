@@ -14,6 +14,7 @@ import java.util.concurrent.ConcurrentHashMap
  * 中国广电：短信验证码登录保存 uId/token，解锁完整频道并用于播放鉴权。
  * 北京时间：短信验证码登录保存 uid/sid/token，解锁北京卫视与 BRTV 频道。
  * 天翼超高清：图形验证码 + 短信验证码登录保存 c_t_id 会话凭据，解锁卫视与轮播频道。
+ * 四川观察：阿里云滑块 + 短信验证码登录保存 access_token/user_id 会话凭据，用于电视直播取流签名。
  */
 object CredentialService {
     private const val VALIDITY_CACHE_TTL_MS = 30_000L
@@ -105,6 +106,20 @@ object CredentialService {
             fields = listOf(
                 FieldDef("phone", "TIANYI_PHONE", "手机号", false, true, "短信登录成功后自动保存，仅用于展示当前登录手机号"),
                 FieldDef("ctId", "TIANYI_CT_ID", "会话凭据 (c_t_id)", true, true)
+            )
+        ),
+        ProviderDef(
+            id = "sichuan",
+            name = "四川观察",
+            description = "验证码模式：阿里云滑块 + 短信验证码登录后保存 access_token/user_id 会话凭据，用于电视直播取流签名；未配置或无效时不展示四川频道，有效后解锁四川卫视等电视",
+            degradeType = "channels",
+            whenMissing = "0 个频道（需登录）",
+            whenConfigured = "${SichuanProvider.CHANNEL_SOURCE.size} 个频道（四川卫视 / 新闻 / 4K 等）",
+            fields = listOf(
+                FieldDef("phone", "SICHUAN_PHONE", "手机号", false, true, "短信登录成功后自动保存，仅用于展示当前登录手机号"),
+                FieldDef("token", "SICHUAN_TOKEN", "会话凭据 (access_token)", true, true),
+                FieldDef("userId", "SICHUAN_USER_ID", "用户 ID", true, false),
+                FieldDef("refreshToken", "SICHUAN_REFRESH_TOKEN", "刷新凭据 (refresh_token)", false, true)
             )
         )
     )
@@ -241,6 +256,41 @@ object CredentialService {
         return credentialsJson(false, listOf("TIANYI_CT_ID", "TIANYI_PHONE"))
     }
 
+    fun sendSichuanVerifyCodeJson(body: JSONObject): String {
+        val phone = readPhone(body)
+        val captchaVerifyParam = toEnvValue(body.opt("captchaVerifyParam"), "sichuan.captchaVerifyParam").trim()
+        if (captchaVerifyParam.isEmpty()) {
+            throw ApiError(400, "四川观察发码需先完成滑块安全验证（服务端强制），请稍后在页面完成滑块后重试")
+        }
+        val message = try {
+            SichuanLoginClient.sendVerifyCode(phone, captchaVerifyParam)
+        } catch (e: SichuanLoginClient.SichuanLoginError) {
+            throw ApiError(400, e.message ?: "验证码发送失败")
+        } catch (e: Exception) {
+            throw ApiError(502, e.message ?: "验证码发送失败")
+        }
+        return JSONObject().put("message", message).toString()
+    }
+
+    fun loginSichuanBySmsJson(body: JSONObject): String {
+        val phone = readPhone(body)
+        val code = toEnvValue(body.opt("code"), "sichuan.code").replace(Regex("\\s+"), "")
+        if (!Regex("^\\d{4,8}$").matches(code)) throw ApiError(400, "请输入短信验证码")
+        val result = try {
+            SichuanLoginClient.loginBySms(phone, code)
+        } catch (e: SichuanLoginClient.SichuanLoginError) {
+            throw ApiError(400, e.message ?: "四川观察登录失败")
+        } catch (e: Exception) {
+            throw ApiError(502, e.message ?: "四川观察登录失败")
+        }
+        CredentialStore.saveSichuan(phone, result.token, result.userId, result.refreshToken)
+        validityCache.remove("sichuan")
+        return credentialsJson(
+            false,
+            listOf("SICHUAN_TOKEN", "SICHUAN_USER_ID", "SICHUAN_REFRESH_TOKEN", "SICHUAN_PHONE"),
+        )
+    }
+
     private fun readPhone(body: JSONObject): String {
         val phone = toEnvValue(body.opt("phone"), "cbn.phone").replace(Regex("\\s+"), "")
         if (!Regex("^1\\d{10}$").matches(phone)) throw ApiError(400, "请输入正确的 11 位手机号")
@@ -322,6 +372,10 @@ object CredentialService {
         "BTIME_TOKEN" -> CredentialStore.btimeCredentials().token
         "TIANYI_PHONE" -> CredentialStore.tianyiPhone()
         "TIANYI_CT_ID" -> CredentialStore.tianyiCredentials().ctId
+        "SICHUAN_PHONE" -> CredentialStore.sichuanPhone()
+        "SICHUAN_TOKEN" -> CredentialStore.sichuanCredentials().token
+        "SICHUAN_USER_ID" -> CredentialStore.sichuanCredentials().userId
+        "SICHUAN_REFRESH_TOKEN" -> CredentialStore.sichuanCredentials().refreshToken
         else -> ""
     }.trim()
 
@@ -330,6 +384,7 @@ object CredentialService {
             "fhx" -> CredentialStore.fhxCredentials().configured
             "btime" -> CredentialStore.btimeCredentials().configured
             "tianyi" -> CredentialStore.tianyiCredentials().configured
+            "sichuan" -> CredentialStore.sichuanCredentials().configured
             else -> CredentialStore.cbnCredentials().configured
         }
         if (!configured) {
@@ -349,6 +404,7 @@ object CredentialService {
             }
             "btime" -> verifyBtimeToken(CredentialStore.btimeCredentials(), CredentialStore.btimePhone())
             "tianyi" -> verifyTianyiToken(CredentialStore.tianyiCredentials())
+            "sichuan" -> verifySichuanToken(CredentialStore.sichuanCredentials())
             else -> {
                 val creds = CredentialStore.cbnCredentials()
                 verifyCbnToken(creds.uid, creds.token)
@@ -376,6 +432,10 @@ object CredentialService {
             HttpUtil.sha256Hex("${creds.uid}\n${creds.realUid}\n${creds.sid}\n${creds.token}")
         }
         "tianyi" -> HttpUtil.sha256Hex(CredentialStore.tianyiCredentials().ctId)
+        "sichuan" -> {
+            val creds = CredentialStore.sichuanCredentials()
+            HttpUtil.sha256Hex("${creds.token}\n${creds.userId}\n${creds.refreshToken}")
+        }
         else -> {
             val creds = CredentialStore.cbnCredentials()
             HttpUtil.sha256Hex("${creds.uid}\n${creds.token}")
@@ -411,6 +471,18 @@ object CredentialService {
             VerifyResult(false, (e.message ?: "天翼超高清凭据校验失败") + suffix)
         } catch (e: Exception) {
             VerifyResult(false, e.message ?: "天翼超高清凭据校验请求失败")
+        }
+    }
+
+    /** 与 NestJS verifySichuanToken 一致：调用取流签名接口校验 access_token 是否有效 */
+    private fun verifySichuanToken(creds: CredentialStore.SichuanCredentials): VerifyResult {
+        return try {
+            val message = SichuanLoginClient.verifyCredentials(creds)
+            VerifyResult(true, message.ifEmpty { "取流签名接口校验通过，凭据有效" })
+        } catch (e: SichuanLoginClient.SichuanLoginError) {
+            VerifyResult(false, e.message ?: "四川观察凭据校验失败")
+        } catch (e: Exception) {
+            VerifyResult(false, e.message ?: "四川观察凭据校验请求失败")
         }
     }
 

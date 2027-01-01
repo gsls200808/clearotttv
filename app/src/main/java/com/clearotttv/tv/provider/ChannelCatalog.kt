@@ -59,7 +59,7 @@ object ChannelCatalog {
         PROVINCES + listOf(GROUP_MOVIE, GROUP_DRAMA, GROUP_KID, GROUP_OTHER)
 
     private val MODULE_PRIORITY = listOf(
-        "cctv", "cbn", "csst", "btime", "tianyi", "migu", "ysp", "xuexi", "gdtv", "jstv", "cztv", "jxntv", "fjtv",
+        "cctv", "cbn", "csst", "btime", "tianyi", "sichuan", "migu", "ysp", "xuexi", "gdtv", "jstv", "cztv", "jxntv", "fjtv",
         "sztv", "kankan", "hn", "fhx", "xhnc", "hndj", "qtv", "tianjin", "hlj", "jlntv", "nmtv", "liaoning", "dalian", "ady",
         "chongqing", "chengdu", "sichuan-cities", "gzstv", "gansu", "yunnan", "shanxi", "shaanxi", "qinghai",
         "anhui", "xinjiang", "xizang", "guangxi", "hainan", "hebei", "shandong", "hubei",
@@ -73,6 +73,7 @@ object ChannelCatalog {
         "csst" to Quality(1280, 720, 1600),
         "btime" to Quality(1920, 1080, 2300),
         "tianyi" to Quality(1920, 1080, 2300),
+        "sichuan" to Quality(1920, 1080, 2500),
         "jstv" to Quality(1920, 1080, 2500),
         "kankan" to Quality(1920, 1080, 2300),
         "sztv" to Quality(1920, 1080, 2250),
@@ -181,6 +182,7 @@ object ChannelCatalog {
         "上视新闻综合" to "上海新闻综合",
         "上视东方影视" to "上海东方影视",
         "fhx:資訊台" to "凤凰资讯台",
+        "sichuan:四川卫视4K超高清SDR" to "四川卫视 4K",
         "fhx:中文台" to "凤凰中文台",
         "fhx:香港台" to "凤凰香港台",
         "migu:体育休闲频道" to "江苏体育休闲",
@@ -412,6 +414,7 @@ object ChannelCatalog {
         all.addAll(CsstProvider.CHANNELS)
         all.addAll(BtimeProvider.CHANNELS)
         all.addAll(TianyiProvider.CHANNELS)
+        all.addAll(SichuanProvider.CHANNELS)
         all.addAll(MiguProvider.CHANNELS)
         all.addAll(YspProvider.CHANNELS)
         all.addAll(XuexiProvider.CHANNELS)
@@ -674,7 +677,7 @@ object ChannelCatalog {
             "nmtv" -> return "内蒙古"
             "liaoning", "dalian" -> return "辽宁"
             "chongqing" -> return "重庆"
-            "chengdu", "sichuan-cities" -> return "四川"
+            "chengdu", "sichuan-cities", "sichuan" -> return "四川"
             "gzstv" -> return "贵州"
             "gansu" -> return "甘肃"
             "yunnan" -> return "云南"
