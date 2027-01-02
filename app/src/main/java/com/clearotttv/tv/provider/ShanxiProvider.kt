@@ -195,7 +195,16 @@ class ShanxiProvider : TvProvider {
                 channels[id] = (rates.maxOrNull() ?: continue) to "${host.protocol}://${host.host}"
             }
             if (channels.isEmpty()) throw RuntimeException("山西省级频道配置中没有有效频道")
-            return ProvinceInfo(channels, payload.optJSONObject("play")?.optBoolean("dl") ?: false)
+            // 上游 dl 是数字 1 而非布尔 true，Android org.json 的 optBoolean 对数字回退 false，
+            // 必须兼容数字/字符串解析，否则会拼成不存在的 live.m3u8 静态路径导致 CDN 400
+            val dl = payload.optJSONObject("play")?.opt("dl")
+            val dynamicPath = when (dl) {
+                is Boolean -> dl
+                is Number -> dl.toInt() != 0
+                is String -> dl.equals("true", ignoreCase = true) || dl == "1"
+                else -> false
+            }
+            return ProvinceInfo(channels, dynamicPath)
         }
 
         private fun provinceStreamUrl(channel: ShanxiChannel, info: ProvinceInfo, now: Long): String {
