@@ -512,6 +512,21 @@ object X5Runtime {
         }
         val isX5 = runCatching { QbSdk.isX5Core() }.getOrDefault(false)
         if (isX5) {
+            // isX5Core=true 时 TBS 仍在内部预热 WebView，此时创建 X5 WebView 会与预热竞争
+            // 卡死主线程（实测双 init timeout + 66s 慢投递）；延迟 2 秒复查稳定后再激活
+            mainHandler.postDelayed({ confirmX5Active(appContext) }, 2000)
+        } else {
+            mainHandler.postDelayed({ pollX5Active(appContext, attempt + 1) }, 1000)
+        }
+    }
+
+    private fun confirmX5Active(appContext: Context) {
+        if (active) {
+            polling = false
+            return
+        }
+        val still = runCatching { QbSdk.isX5Core() }.getOrDefault(false)
+        if (still) {
             active = true
             initialized = true
             version = installedCoreVersion(appContext)
@@ -526,7 +541,7 @@ object X5Runtime {
             publish()
             polling = false
         } else {
-            mainHandler.postDelayed({ pollX5Active(appContext, attempt + 1) }, 1000)
+            mainHandler.postDelayed({ pollX5Active(appContext, 0) }, 1000)
         }
     }
 

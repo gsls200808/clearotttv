@@ -63,9 +63,9 @@ object JsRuntime {
     private val initLock = Any()
     @Volatile private var initialized = false
 
-    // 13s：覆盖安装+preinit 链（实测约 11.8s 到 onCoreInitFinished，随后 1s 内 isX5Core 置位），
+    // 15s：覆盖安装+preinit（约 11~12s）+ 预热确认（2s），留余量；
     // 超过 recovery 的 10s 换源节奏——换源后的 JS 调用继续在 initLock 排队等完
-    private const val X5_WAIT_MS = 13_000L
+    private const val X5_WAIT_MS = 15_000L
 
     fun attach(context: Context) {
         if (appContext == null) appContext = context.applicationContext
@@ -130,18 +130,19 @@ object JsRuntime {
                 if (initError != null) throw RuntimeException("JS runtime unavailable: $initError")
                 return
             }
-            // X5 离线包：内核安装/激活进行中有界等待（最多10秒），避免用系统 WebView 跑必然失败的现代 JS。
+            // X5 离线包：内核安装/激活进行中有界等待（最多15秒），避免用系统 WebView 跑必然失败的现代 JS。
+            // 只认 X5Runtime.active（预热完成信号），isX5Core 为 true 时 TBS 预热未完、创建会卡死。
             // 等待在非主线程执行（本方法由调用线程阻塞进入），不阻塞安装链的主线程回调。
-            if (BuildConfig.X5_OFFLINE && !preferX5() &&
+            if (BuildConfig.X5_OFFLINE && !X5Runtime.active &&
                 (X5Runtime.installing || X5Runtime.installReady || !X5Runtime.initialized) &&
                 !X5Runtime.needsRestart
             ) {
                 val deadline = System.currentTimeMillis() + X5_WAIT_MS
                 Log.i(TAG, "waiting for X5 kernel ready...")
-                while (!preferX5() && System.currentTimeMillis() < deadline) {
+                while (!X5Runtime.active && System.currentTimeMillis() < deadline) {
                     Thread.sleep(200)
                 }
-                Log.i(TAG, "x5 wait done: active=${preferX5()} elapsed=${X5_WAIT_MS - (deadline - System.currentTimeMillis())}ms")
+                Log.i(TAG, "x5 wait done: active=${X5Runtime.active} elapsed=${X5_WAIT_MS - (deadline - System.currentTimeMillis())}ms")
             }
             val appCtx = context.applicationContext
             // 内核未就绪时绝不创建 X5 WebView（构造会阻塞主线程直到 preinit 完成）；
