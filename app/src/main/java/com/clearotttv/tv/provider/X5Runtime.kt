@@ -137,6 +137,20 @@ object X5Runtime {
     )
 
     /** 应用启动时调用；重复调用不会重复初始化。 */
+    /**
+     * 离线内核是否已安装完成（纯文件/SP 检查，不触发任何 TBS 初始化）。
+     * 非离线包恒为 true。用于首装门闩：未安装时先走轻量进度页，
+     * 让 copy+解压+dex2oat+预热全部在门闩阶段消化，避开主界面初始化与 TBS 首装叠加。
+     */
+    fun isOfflineKernelInstalled(context: Context): Boolean {
+        if (!BuildConfig.X5_OFFLINE) return true
+        val ctx = context.applicationContext
+        val coreVersion = offlineCoreVersion(ctx)
+        return coreVersion != 0 && (
+            installedCoreVersion(ctx) == coreVersion || offlineInstalledRecord(ctx) == coreVersion
+        )
+    }
+
     fun initialize(context: Context) {
         initializeInternal(context.applicationContext)
     }

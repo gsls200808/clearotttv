@@ -27,6 +27,7 @@ import com.clearotttv.tv.playback.PlaybackRecovery
 import com.clearotttv.tv.provider.ChannelCatalog
 import com.clearotttv.tv.provider.CredentialStore
 import com.clearotttv.tv.provider.JsRuntime
+import com.clearotttv.tv.provider.X5Runtime
 import com.clearotttv.tv.ui.ChannelOverlayView
 import com.clearotttv.tv.ui.RadioSpectrumView
 import com.clearotttv.tv.ui.RemoteKeyDispatcher
@@ -53,6 +54,8 @@ class MainActivity : AppCompatActivity() {
     private val bannerHandler = Handler(Looper.getMainLooper())
     private val hideBanner = Runnable { channelBanner.visibility = View.GONE }
     private var exitDialog: AlertDialog? = null
+    /** 首装进度页模式：kernelGate=true 期间 player/systemMenu/recovery 等未初始化，生命周期需跳过 */
+    private var kernelGate = false
     private var downInOverlay = false
     private var downInSystemMenu = false
     private var downInMenuZone = false
@@ -65,6 +68,14 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("ClickableViewAccessibility")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // B 方案首装门闩：X5 离线内核未安装时先走轻量进度页，安装+预热在本阶段消化
+        // （TBS 首装预热实测卡主线程 ~28 秒，与主界面初始化叠加会触发 ANR 闪退）。
+        // 装完（或激活/失败/超时兜底）后重启 Activity 走正常路径。
+        if (BuildConfig.X5_OFFLINE && !X5Runtime.isOfflineKernelInstalled(this)) {
+            kernelGate = true
+            showKernelGate()
+            return
+        }
         setContentView(R.layout.activity_main)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
@@ -176,6 +187,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (kernelGate) return
         systemMenu.onResume()
         if (pausedByBackground) {
             pausedByBackground = false
@@ -259,6 +271,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (kernelGate) {
+            // 进度页期间仅保留返回键退出，其余按键消费掉（systemMenu/remoteKeys 尚未初始化）
+            if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_BACK) finish()
+            return true
+        }
         if (systemMenu.visibility == View.VISIBLE) {
             if (event.action == KeyEvent.ACTION_DOWN &&
                 (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_MENU)
@@ -505,7 +522,44 @@ class MainActivity : AppCompatActivity() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density + 0.5f).toInt()
 
+    /**
+     * 首装进度页：后台线程触发 X5 安装链并等待激活（active 由轮询确认预热完成），
+     * 期间主线程仅显示静态文字，让 TBS 预热的重活独占主线程；完成后重启 Activity。
+     * 兜底：安装失败（needsRestart）或 180s 超时直接放行进主界面。
+     */
+    private fun showKernelGate() {
+        val label = TextView(this).apply {
+            text = "首次启动，正在安装播放内核…\n请稍候"
+            gravity = Gravity.CENTER
+            setTextColor(0xFFFFFFFF.toInt())
+            textSize = 18f
+            setBackgroundColor(0xFF000000.toInt())
+        }
+        setContentView(label)
+        Thread {
+            runCatching { JsRuntime.attach(applicationContext) }
+            val deadline = System.currentTimeMillis() + 180_000L
+            while (System.currentTimeMillis() < deadline &&
+                !X5Runtime.active && !X5Runtime.needsRestart
+            ) {
+                Thread.sleep(1000)
+            }
+            android.util.Log.i("YspPerf", "kernel gate done active=${X5Runtime.active} " +
+                "installed=${X5Runtime.isOfflineKernelInstalled(applicationContext)} " +
+                "needsRestart=${X5Runtime.needsRestart}")
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                finish()
+                startActivity(intent)
+            }
+        }.start()
+    }
+
     override fun onDestroy() {
+        if (kernelGate) {
+            super.onDestroy()
+            return
+        }
         recovery.stop()
         remoteKeys.cancelLongPress()
         bannerHandler.removeCallbacks(hideBanner)
