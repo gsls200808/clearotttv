@@ -63,7 +63,9 @@ object JsRuntime {
     private val initLock = Any()
     @Volatile private var initialized = false
 
-    private const val X5_WAIT_MS = 10_000L
+    // 13s：覆盖安装+preinit 链（实测约 11.8s 到 onCoreInitFinished，随后 1s 内 isX5Core 置位），
+    // 超过 recovery 的 10s 换源节奏——换源后的 JS 调用继续在 initLock 排队等完
+    private const val X5_WAIT_MS = 13_000L
 
     fun attach(context: Context) {
         if (appContext == null) appContext = context.applicationContext
