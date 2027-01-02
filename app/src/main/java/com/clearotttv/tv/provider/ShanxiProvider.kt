@@ -253,10 +253,10 @@ class ShanxiProvider : TvProvider {
             return res.text()
         }
 
-        private fun requestMedia(url: String, timeoutMs: Int = 15000): ByteArray {
+        private fun requestMedia(url: String, timeoutMs: Int = 15000, maxSize: Int = MAX_SEGMENT_BYTES): ByteArray {
             val res = HttpUtil.request(url, "GET", MEDIA_HEADERS, null, timeoutMs, false)
             if (res.status !in 200..299) throw RuntimeException("山西广电直播 HTTP ${res.status}")
-            if (res.body.size > MAX_SEGMENT_BYTES) throw RuntimeException("山西广电响应过大")
+            if (res.body.size > maxSize) throw RuntimeException("山西广电响应过大")
             return res.body
         }
 
@@ -426,7 +426,11 @@ class ShanxiProvider : TvProvider {
             val now = System.currentTimeMillis()
             mediaCache[url]?.let { if (it.second > now) return SegmentResult(200, it.first) }
         }
-        val body = requestMedia(url, if (isManifest) MAX_RESPONSE_SIZE else MAX_SEGMENT_BYTES)
+        val body = requestMedia(
+            url,
+            timeoutMs = 15000,
+            maxSize = if (isManifest) MAX_RESPONSE_SIZE else MAX_SEGMENT_BYTES,
+        )
         if (isManifest) {
             val text = String(body, Charsets.UTF_8)
             if (!text.trimStart().startsWith("#EXTM3U")) {
