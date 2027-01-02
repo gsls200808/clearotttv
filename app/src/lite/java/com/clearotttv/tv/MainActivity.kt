@@ -356,7 +356,25 @@ class MainActivity : Activity() {
         append("说明：lite 版使用系统播放器，无法读取媒体编码、分辨率、码率、帧率等参数。")
     }
 
+    private var serviceWaitCount = 0
+    private var pendingServiceWait: Runnable? = null
+
     private fun loadEntry(entry: ChannelCatalog.Entry) {
+        pendingServiceWait?.let {
+            videoView.removeCallbacks(it)
+            pendingServiceWait = null
+        }
+        // 冷启动时 Service 生命周期可能晚于首播（实测晚约5.5秒），未就绪则每100ms等待，
+        // 最多等6秒后仍尝试起播（后续由恢复策略接管）
+        if (!ApiForegroundService.ready && serviceWaitCount < 60) {
+            serviceWaitCount += 1
+            android.util.Log.i("YspPerf", "loadEntry defer #$serviceWaitCount (srv not ready)")
+            val wait = Runnable { loadEntry(entry) }
+            pendingServiceWait = wait
+            videoView.postDelayed(wait, 100)
+            return
+        }
+        serviceWaitCount = 0
         val url = "http://127.0.0.1:${ApiForegroundService.PORT}" +
             "/api/${entry.module}/video.m3u8?vodId=" +
             URLEncoder.encode(entry.vodId, "UTF-8")

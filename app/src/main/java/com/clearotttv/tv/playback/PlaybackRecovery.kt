@@ -22,8 +22,10 @@ internal class PlaybackRecovery(
     private var stableReached = false
     private var reconnectAttempts = 0
     private var timeoutArmed = false
+    private var fastRetries = 0
 
     private val timeoutRunnable = Runnable { onTimeout() }
+    private val fastRetryRunnable = Runnable { startFastRetry() }
     private val stableRunnable = Runnable {
         if (state == State.PLAYING) stableReached = true
     }
@@ -35,6 +37,7 @@ internal class PlaybackRecovery(
         state = State.LOADING
         stableReached = false
         reconnectAttempts = 0
+        fastRetries = 0
         armTimeout()
     }
 
@@ -72,8 +75,12 @@ internal class PlaybackRecovery(
             beginReconnect()
             return
         }
-        // 未达到稳定播放：按超时换源处理，保留当前已启动的超时计时
+        // 未达到稳定播放：先快速同源重试（避免连接类错误白等10秒），仍失败则按超时换源
         if (!timeoutArmed) armTimeout()
+        if (state == State.LOADING && fastRetries < FAST_RETRY_MAX) {
+            handler.removeCallbacks(fastRetryRunnable)
+            handler.postDelayed(fastRetryRunnable, FAST_RETRY_DELAY_MS)
+        }
     }
 
     fun stop() {
@@ -96,6 +103,14 @@ internal class PlaybackRecovery(
         cancelTimeout()
         handler.removeCallbacks(stableRunnable)
         handler.removeCallbacks(reconnectRunnable)
+        handler.removeCallbacks(fastRetryRunnable)
+    }
+
+    private fun startFastRetry() {
+        if (state != State.LOADING || !timeoutArmed || fastRetries >= FAST_RETRY_MAX) return
+        fastRetries += 1
+        Log.i("YspPerf", "recovery fast retry #$fastRetries")
+        retrySameSource()
     }
 
     private fun onTimeout() {
@@ -152,5 +167,7 @@ internal class PlaybackRecovery(
         const val STABLE_PLAY_MS = 60_000L
         const val RECONNECT_DELAY_MS = 1_000L
         const val MAX_RECONNECT_ATTEMPTS = 3
+        const val FAST_RETRY_MAX = 2
+        const val FAST_RETRY_DELAY_MS = 500L
     }
 }

@@ -22,6 +22,11 @@ class ApiForegroundService : Service() {
         private const val CHANNEL_ID = "clearotttv_api"
         private const val NOTI_ID = 1001
 
+        /** 本地服务是否已就绪：冷启动时 Service 生命周期可能晚于首播，起播前需等待 */
+        @Volatile
+        var ready = false
+            private set
+
         fun start(context: Context) {
             val intent = Intent(context, ApiForegroundService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -44,10 +49,12 @@ class ApiForegroundService : Service() {
         CredentialStore.init(applicationContext)
         server = TvApiServer(PORT).also { it.start() }
         Log.i("YspPerf", "srv ready cost=${(System.nanoTime() - t0) / 1_000_000}ms")
+        ready = true
         TianyiKeepAlive.start()
     }
 
     override fun onDestroy() {
+        ready = false
         TianyiKeepAlive.stop()
         server?.stop()
         server = null
