@@ -1,5 +1,6 @@
 package com.clearotttv.tv.api
 
+import android.util.Log
 import com.clearotttv.tv.provider.AdyProvider
 import com.clearotttv.tv.provider.AnhuiProvider
 import com.clearotttv.tv.provider.ApiError
@@ -128,6 +129,7 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
 
     override fun serve(session: IHTTPSession): Response {
         val uri = session.uri
+        Log.i("YspPerf", "srv req ${session.method} $uri")
         val params = HashMap<String, String>()
         for ((k, v) in session.parameters) {
             if (v.isEmpty()) continue
@@ -243,10 +245,13 @@ class TvApiServer(port: Int) : NanoHTTPD(port) {
                 )
             }
         } catch (e: ApiError) {
+            Log.w("YspPerf", "srv err $uri ApiError(${e.status}): ${e.message}")
             errorJson(e.status, e.message ?: "API not available")
         } catch (e: HndjForbiddenException) {
+            Log.w("YspPerf", "srv err $uri forbidden: ${e.message}")
             errorJson(403, e.message ?: "forbidden")
         } catch (e: Exception) {
+            Log.w("YspPerf", "srv err $uri ${e.javaClass.simpleName}: ${e.message}")
             errorJson(502, e.message ?: "API not available")
         }
     }

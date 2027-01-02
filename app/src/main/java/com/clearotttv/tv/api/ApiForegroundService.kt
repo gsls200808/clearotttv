@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
 import com.clearotttv.tv.R
 import com.clearotttv.tv.provider.CredentialStore
 import com.clearotttv.tv.provider.JsRuntime
@@ -35,11 +36,14 @@ class ApiForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        val t0 = System.nanoTime()
+        Log.i("YspPerf", "srv onCreate enter")
         createNotificationChannel()
         startForeground(NOTI_ID, buildNotification())
         JsRuntime.attach(applicationContext)
         CredentialStore.init(applicationContext)
         server = TvApiServer(PORT).also { it.start() }
+        Log.i("YspPerf", "srv ready cost=${(System.nanoTime() - t0) / 1_000_000}ms")
         TianyiKeepAlive.start()
     }
 

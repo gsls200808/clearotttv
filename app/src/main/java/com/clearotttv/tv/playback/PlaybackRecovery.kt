@@ -1,6 +1,7 @@
 package com.clearotttv.tv.playback
 
 import android.os.Handler
+import android.util.Log
 
 /**
  * 统一播放恢复策略：
@@ -99,6 +100,7 @@ internal class PlaybackRecovery(
 
     private fun onTimeout() {
         timeoutArmed = false
+        Log.i("YspPerf", "recovery timeout state=$state stable=$stableReached")
         when (state) {
             State.RECONNECTING -> onReconnectAttemptFailed()
             State.LOADING, State.PLAYING -> {

@@ -360,6 +360,7 @@ class MainActivity : Activity() {
         val url = "http://127.0.0.1:${ApiForegroundService.PORT}" +
             "/api/${entry.module}/video.m3u8?vodId=" +
             URLEncoder.encode(entry.vodId, "UTF-8")
+        android.util.Log.i("YspPerf", "loadEntry module=${entry.module} group=${entry.providerGroup}")
         videoView.setVideoURI(Uri.parse(url))
         videoView.start()
     }
