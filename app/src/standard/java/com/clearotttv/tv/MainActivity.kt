@@ -525,7 +525,9 @@ class MainActivity : AppCompatActivity() {
     /**
      * 首装进度页：后台线程触发 X5 安装链并等待激活（active 由轮询确认预热完成），
      * 期间主线程仅显示静态文字，让 TBS 预热的重活独占主线程；完成后重启 Activity。
-     * 兜底：安装失败（needsRestart）或 180s 超时直接放行进主界面。
+     * 必须等 active 才放行：needsRestart 兜底提前放行会让首播落在系统 WebView 66 上，
+     * 老 WebView 跑 ysp_cmg_decrypt 挂死 45s → 10s 恢复超时跳源（实测）。
+     * 兜底：60s 超时放行（就绪实测约 27s；真失败场景等满后放行走系统 WebView）。
      */
     private fun showKernelGate() {
         val label = TextView(this).apply {
@@ -538,10 +540,8 @@ class MainActivity : AppCompatActivity() {
         setContentView(label)
         Thread {
             runCatching { JsRuntime.attach(applicationContext) }
-            val deadline = System.currentTimeMillis() + 180_000L
-            while (System.currentTimeMillis() < deadline &&
-                !X5Runtime.active && !X5Runtime.needsRestart
-            ) {
+            val deadline = System.currentTimeMillis() + 60_000L
+            while (System.currentTimeMillis() < deadline && !X5Runtime.active) {
                 Thread.sleep(1000)
             }
             android.util.Log.i("YspPerf", "kernel gate done active=${X5Runtime.active} " +
