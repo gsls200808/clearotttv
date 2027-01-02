@@ -142,12 +142,9 @@ object JsRuntime {
                 Log.i(TAG, "x5 wait done: active=${preferX5()} elapsed=${X5_WAIT_MS - (deadline - System.currentTimeMillis())}ms")
             }
             val appCtx = context.applicationContext
-            // X5 离线包始终 X5 优先，失败自动降级系统 WebView；普通包仅在内核已就绪时 X5 优先
-            val candidates = if (BuildConfig.X5_OFFLINE || preferX5()) {
-                listOf(Engine.X5, Engine.SYSTEM)
-            } else {
-                listOf(Engine.SYSTEM)
-            }
+            // 内核未就绪时绝不创建 X5 WebView（构造会阻塞主线程直到 preinit 完成）；
+            // 等待后 active 即 X5 优先，否则降级系统 WebView，由 X5Runtime 独立轮询激活后 invalidate 重建
+            val candidates = if (preferX5()) listOf(Engine.X5, Engine.SYSTEM) else listOf(Engine.SYSTEM)
             val errors = ArrayList<String>()
             var success = false
 

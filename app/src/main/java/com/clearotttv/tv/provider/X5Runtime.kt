@@ -414,6 +414,7 @@ object X5Runtime {
                     val kernel = offlineKernelFile(appContext)
                     if (kernel != null) {
                         installOfflineCore(appContext, kernel)
+                        startActivePolling(appContext)
                         return
                     }
                     requestPending = false
@@ -437,6 +438,7 @@ object X5Runtime {
             }
 
             startX5Init(appContext)
+            startActivePolling(appContext)
         } catch (e: Throwable) {
             Log.w(TAG, "init failed", e)
             requestPending = false
@@ -458,8 +460,6 @@ object X5Runtime {
         QbSdk.initX5Environment(appContext, object : QbSdk.PreInitCallback {
             override fun onCoreInitFinished() {
                 Log.i(TAG, "onCoreInitFinished")
-                // 部分设备 onViewInitFinished 长期不回调（实测死等），preinit 完成后轮询 isX5Core 兜底激活
-                mainHandler.post { pollX5Active(appContext, 0) }
             }
 
             override fun onViewInitFinished(isX5Core: Boolean) {
@@ -495,9 +495,21 @@ object X5Runtime {
         })
     }
 
-    /** onCoreInitFinished 后轮询 isX5Core 兜底激活：部分设备 onViewInitFinished 不回调。 */
+    /** 轮询 isX5Core 兜底激活：不依赖 onViewInitFinished/onCoreInitFinished 回调（实测部分设备不回调）。 */
+    @Volatile
+    private var polling = false
+
+    private fun startActivePolling(appContext: Context) {
+        if (polling) return
+        polling = true
+        mainHandler.post { pollX5Active(appContext, 0) }
+    }
+
     private fun pollX5Active(appContext: Context, attempt: Int) {
-        if (active || attempt >= 20) return
+        if (active || attempt >= 180) {
+            polling = false
+            return
+        }
         val isX5 = runCatching { QbSdk.isX5Core() }.getOrDefault(false)
         if (isX5) {
             active = true
@@ -512,8 +524,9 @@ object X5Runtime {
             JsRuntime.invalidate()
             Log.i(TAG, lastMessage)
             publish()
+            polling = false
         } else {
-            mainHandler.postDelayed({ pollX5Active(appContext, attempt + 1) }, 500)
+            mainHandler.postDelayed({ pollX5Active(appContext, attempt + 1) }, 1000)
         }
     }
 
