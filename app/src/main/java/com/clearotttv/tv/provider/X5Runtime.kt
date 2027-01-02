@@ -458,6 +458,8 @@ object X5Runtime {
         QbSdk.initX5Environment(appContext, object : QbSdk.PreInitCallback {
             override fun onCoreInitFinished() {
                 Log.i(TAG, "onCoreInitFinished")
+                // 部分设备 onViewInitFinished 长期不回调（实测死等），preinit 完成后轮询 isX5Core 兜底激活
+                mainHandler.post { pollX5Active(appContext, 0) }
             }
 
             override fun onViewInitFinished(isX5Core: Boolean) {
@@ -491,6 +493,28 @@ object X5Runtime {
                 publish()
             }
         })
+    }
+
+    /** onCoreInitFinished 后轮询 isX5Core 兜底激活：部分设备 onViewInitFinished 不回调。 */
+    private fun pollX5Active(appContext: Context, attempt: Int) {
+        if (active || attempt >= 20) return
+        val isX5 = runCatching { QbSdk.isX5Core() }.getOrDefault(false)
+        if (isX5) {
+            active = true
+            initialized = true
+            version = installedCoreVersion(appContext)
+            installReady = true
+            needsRestart = false
+            downloading = false
+            installing = false
+            requestPending = false
+            lastMessage = "X5 内核已启用，版本 $version"
+            JsRuntime.invalidate()
+            Log.i(TAG, lastMessage)
+            publish()
+        } else {
+            mainHandler.postDelayed({ pollX5Active(appContext, attempt + 1) }, 500)
+        }
     }
 
     private fun installOfflineCore(appContext: Context, kernel: File) {

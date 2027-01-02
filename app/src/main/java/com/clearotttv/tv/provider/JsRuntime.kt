@@ -63,6 +63,8 @@ object JsRuntime {
     private val initLock = Any()
     @Volatile private var initialized = false
 
+    private const val X5_WAIT_MS = 10_000L
+
     fun attach(context: Context) {
         if (appContext == null) appContext = context.applicationContext
         if (BuildConfig.WASM_NATIVE) {
@@ -126,8 +128,26 @@ object JsRuntime {
                 if (initError != null) throw RuntimeException("JS runtime unavailable: $initError")
                 return
             }
+            // X5 离线包：内核安装/激活进行中有界等待（最多10秒），避免用系统 WebView 跑必然失败的现代 JS。
+            // 等待在非主线程执行（本方法由调用线程阻塞进入），不阻塞安装链的主线程回调。
+            if (BuildConfig.X5_OFFLINE && !preferX5() &&
+                (X5Runtime.installing || X5Runtime.installReady || !X5Runtime.initialized) &&
+                !X5Runtime.needsRestart
+            ) {
+                val deadline = System.currentTimeMillis() + X5_WAIT_MS
+                Log.i(TAG, "waiting for X5 kernel ready...")
+                while (!preferX5() && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(200)
+                }
+                Log.i(TAG, "x5 wait done: active=${preferX5()} elapsed=${X5_WAIT_MS - (deadline - System.currentTimeMillis())}ms")
+            }
             val appCtx = context.applicationContext
-            val candidates = if (preferX5()) listOf(Engine.X5, Engine.SYSTEM) else listOf(Engine.SYSTEM)
+            // X5 离线包始终 X5 优先，失败自动降级系统 WebView；普通包仅在内核已就绪时 X5 优先
+            val candidates = if (BuildConfig.X5_OFFLINE || preferX5()) {
+                listOf(Engine.X5, Engine.SYSTEM)
+            } else {
+                listOf(Engine.SYSTEM)
+            }
             val errors = ArrayList<String>()
             var success = false
 

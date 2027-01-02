@@ -26,6 +26,7 @@ import com.clearotttv.tv.api.ApiForegroundService
 import com.clearotttv.tv.playback.PlaybackRecovery
 import com.clearotttv.tv.provider.ChannelCatalog
 import com.clearotttv.tv.provider.CredentialStore
+import com.clearotttv.tv.provider.JsRuntime
 import com.clearotttv.tv.ui.ChannelOverlayView
 import com.clearotttv.tv.ui.RadioSpectrumView
 import com.clearotttv.tv.ui.RemoteKeyDispatcher
@@ -68,6 +69,8 @@ class MainActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         CredentialStore.init(applicationContext)
+        // 提前初始化 JS/X5 运行时：不等 Service onCreate 排队（实测晚约5.5秒），内核安装链尽早启动
+        JsRuntime.attach(applicationContext)
         ApiForegroundService.start(this)
 
         recovery = PlaybackRecovery(
