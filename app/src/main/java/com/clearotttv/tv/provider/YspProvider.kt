@@ -1,5 +1,6 @@
 package com.clearotttv.tv.provider
 
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URL
@@ -18,6 +19,7 @@ import javax.crypto.spec.SecretKeySpec
 class YspProvider : TvProvider {
 
     companion object {
+        private const val TAG = "YspPerf"
         private data class Ch(val pid: String, val cnlid: String, val name: String)
 
         // 已剔除 live_info 返回版权限制（暂停提供直播信号）的 CCTV10（600001805）
@@ -380,6 +382,7 @@ class YspProvider : TvProvider {
     }
 
     override fun getPlaylist(baseUrl: String, params: Map<String, String>): PlaylistResult {
+        val t0 = System.nanoTime()
         val input = params["vodId"]?.takeIf { it.isNotEmpty() } ?: params["channelId"]
         val channel = resolveChannel(input)
         val gen = ensureChannel(channel.pid)
@@ -389,7 +392,9 @@ class YspProvider : TvProvider {
         } catch (e: Exception) {
             null
         }
+        var forced = false
         if (res == null || res.status !in 200..299) {
+            forced = true
             info = cachedLiveInfo(channel, force = true)
             res = HttpUtil.get(info.playurl, UPSTREAM_HEADERS, 12000)
         }
@@ -401,6 +406,7 @@ class YspProvider : TvProvider {
 
         val (out, segments) = buildPlaylist(baseUrl, playlistUrl, text)
         if (gen == generation) playlistSegments = segments
+        Log.i(TAG, "playlist pid=${channel.pid} forced=$forced total=${segments.size} cost=${(System.nanoTime() - t0) / 1_000_000}ms")
         return PlaylistResult.M3u8(out)
     }
 
@@ -423,11 +429,14 @@ class YspProvider : TvProvider {
         var lastErr: Exception? = null
         for (attempt in 0 until 2) {
             try {
+                val rt0 = System.nanoTime()
                 val info = getLiveInfo(channel)
+                Log.i(TAG, "live_info refresh pid=${channel.pid} attempt=$attempt cost=${(System.nanoTime() - rt0) / 1_000_000}ms")
                 liveInfoCache[channel.pid] =
                     LiveInfoEntry(info, System.currentTimeMillis() + LIVE_INFO_TTL_MS)
                 return info
             } catch (e: Exception) {
+                Log.w(TAG, "live_info refresh fail pid=${channel.pid} attempt=$attempt err=$e")
                 lastErr = e
             }
         }
@@ -487,6 +496,7 @@ class YspProvider : TvProvider {
                 out.subList(lastKeepUrlIdx + 1, lastUrlIdx + 1).clear()
             }
         }
+        Log.i(TAG, "playlist segments total=${segments.size} visible=${out.count { !it.startsWith("#") && it.isNotBlank() }}")
         return out.joinToString("\n") to segments
     }
 
@@ -567,7 +577,12 @@ class YspProvider : TvProvider {
     private fun newPrefetchTask(url: String, key: String, gen: Long): FutureTask<ByteArray> =
         object : FutureTask<ByteArray>(Callable<ByteArray> {
             if (gen != generation) throw RuntimeException("stale prefetch")
-            fetchAndDecrypt(url, key, gen)
+            try {
+                fetchAndDecrypt(url, key, gen)
+            } catch (e: Exception) {
+                Log.w(TAG, "prefetch fail key=$key err=$e")
+                throw e
+            }
         }) {
             override fun done() {
                 inflight.remove(key, this)
@@ -576,10 +591,18 @@ class YspProvider : TvProvider {
 
     private fun fetchAndDecrypt(url: String, key: String, gen: Long): ByteArray {
         cacheGet(key, System.currentTimeMillis())?.let { return it }
+        val ft0 = System.nanoTime()
         val res = HttpUtil.get(url, UPSTREAM_HEADERS, 15000)
-        if (res.status !in 200..299) throw RuntimeException("upstream segment ${res.status}")
+        val fetchMs = (System.nanoTime() - ft0) / 1_000_000
+        if (res.status !in 200..299) {
+            Log.w(TAG, "seg fetch fail status=${res.status} cost=${fetchMs}ms key=$key")
+            throw RuntimeException("upstream segment ${res.status}")
+        }
         if (gen != generation) throw RuntimeException("stale segment")
+        val dt0 = System.nanoTime()
         val body = decryptSegment(res.body)
+        val decryptMs = (System.nanoTime() - dt0) / 1_000_000
+        Log.i(TAG, "seg done fetch=${fetchMs}ms decrypt=${decryptMs}ms in=${res.body.size} out=${body.size} key=$key")
         if (gen != generation) throw RuntimeException("stale segment")
         cachePut(key, body, gen)
         return body
@@ -601,11 +624,19 @@ class YspProvider : TvProvider {
 
     private fun loadSegment(url: String, key: String, gen: Long): ByteArray {
         cacheGet(key, System.currentTimeMillis())?.let { return it }
+        Log.i(TAG, "seg MISS inline start key=$key")
+        val t0 = System.nanoTime()
         val task = newSegmentTask(url, key, gen)
         val prev = inflight.putIfAbsent(key, task)
-        if (prev != null) return awaitSegment(prev)
+        if (prev != null) {
+            val out = awaitSegment(prev)
+            Log.i(TAG, "seg MISS await other cost=${(System.nanoTime() - t0) / 1_000_000}ms key=$key")
+            return out
+        }
         task.run()
-        return awaitSegment(task)
+        val out = awaitSegment(task)
+        Log.i(TAG, "seg MISS inline done cost=${(System.nanoTime() - t0) / 1_000_000}ms key=$key")
+        return out
     }
 
     private fun prefetchFollowing(key: String, gen: Long) {
@@ -614,6 +645,7 @@ class YspProvider : TvProvider {
         if (idx < 0) return
         // 播放器有时会在一次刷新后连续请求两个可见分片，因此把当前分片之后
         // 尚未缓存/未预取的分片都排入后台，避免第二个分片现解密造成卡顿。
+        var scheduled = 0
         for (i in idx + 1 until list.size) {
             val nextUrl = list[i]
             val nextKey = segmentKey(nextUrl)
@@ -624,10 +656,12 @@ class YspProvider : TvProvider {
             if (inflight.putIfAbsent(nextKey, task) != null) continue
             try {
                 prefetchExecutor.execute(task)
+                scheduled++
             } catch (e: RejectedExecutionException) {
                 inflight.remove(nextKey, task)
             }
         }
+        Log.i(TAG, "prefetch key=$key idx=$idx total=${list.size} scheduled=$scheduled")
     }
 
     private fun decryptSegment(buf: ByteArray): ByteArray {
@@ -635,6 +669,7 @@ class YspProvider : TvProvider {
             val out = JsRuntime.callBytes("ysp_cmg_decrypt", buf, 45000L)
             if (out.isEmpty()) buf else out
         } catch (e: Exception) {
+            Log.w(TAG, "seg decrypt fail, raw fallback: $e")
             buf
         }
     }

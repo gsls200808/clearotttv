@@ -3,6 +3,7 @@ package com.clearotttv.tv.provider
 import android.content.Context
 import android.os.Build
 import android.util.Base64
+import android.util.Log
 import com.bu.cc.tv.NativeH5eDecryptor
 import org.json.JSONArray
 import org.json.JSONObject
@@ -25,6 +26,7 @@ object NativeWasmRuntime {
     private const val KIND_MGPRTCL = 3
     private const val KIND_KEYGEN = 4
     private const val KIND_CMG = 5
+    private const val TAG = "YspPerf"
 
     private const val ASSET_P83 = "js/migu/p83.wasm"
     private const val ASSET_GATEWAY = "js/migu/gateway-crypto.wasm"
@@ -93,7 +95,16 @@ object NativeWasmRuntime {
         }
     }
 
-    fun call(context: Context, handler: String, argsJson: String): String = synchronized(lock) {
+    private inline fun <T> withLockWait(handler: String, block: () -> T): T {
+        val t0 = System.nanoTime()
+        return synchronized(lock) {
+            val waitMs = (System.nanoTime() - t0) / 1_000_000
+            if (waitMs >= 50) Log.i(TAG, "wasm lock wait ${waitMs}ms handler=$handler")
+            block()
+        }
+    }
+
+    fun call(context: Context, handler: String, argsJson: String): String = withLockWait(handler) {
         try {
             ensureLoadedLocked(context)
             when (handler) {
@@ -162,7 +173,7 @@ object NativeWasmRuntime {
         }
     }
 
-    fun callBytes(context: Context, handler: String, input: ByteArray): ByteArray = synchronized(lock) {
+    fun callBytes(context: Context, handler: String, input: ByteArray): ByteArray = withLockWait(handler) {
         if (handler == "cctv_decrypt") {
             if (input.isEmpty()) return input
             try {
