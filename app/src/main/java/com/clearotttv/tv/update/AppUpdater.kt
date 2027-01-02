@@ -16,6 +16,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import javax.net.ssl.HttpsURLConnection
 
 /** 检查 GitHub Release 并下载当前版本对应的 APK，直连失败时依次尝试镜像 */
 class AppUpdater(context: Context) {
@@ -366,6 +367,7 @@ class AppUpdater(context: Context) {
         repeat(6) {
             val conn = current.openConnection() as? HttpURLConnection
                 ?: throw IOException("不支持的地址")
+            if (conn is HttpsURLConnection) conn.sslSocketFactory = UpdateTrust.socketFactory
             conn.connectTimeout = connectTimeout
             conn.readTimeout = readTimeout
             conn.instanceFollowRedirects = false
